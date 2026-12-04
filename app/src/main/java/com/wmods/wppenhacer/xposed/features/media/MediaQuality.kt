@@ -32,7 +32,6 @@ class MediaQuality(loader: ClassLoader, preferences: SharedPreferences) :
         enableMediaQualityForStories()
 
         if (videoQuality) {
-            // Disable WhatsApp's manual video quality calculation only when HD video quality is enabled.
             PropsHook.booleans[14447] = false
             PropsHook.booleans[5549] = true
 
