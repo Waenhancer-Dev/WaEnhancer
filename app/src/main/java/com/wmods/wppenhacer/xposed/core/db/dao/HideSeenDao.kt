@@ -34,6 +34,11 @@ interface HideSeenDao {
 
     @Query("SELECT _id, jid, userjid, message_id, read, played FROM hide_seen_messages WHERE (jid IN (:jids) OR userjid IN (:jids)) AND played = :viewed ORDER BY _id ASC")
     fun getMessagesByPlayedState(jids: List<String>, viewed: Int): List<HideSeenEntity>
+    @Query("SELECT _id, jid, userjid, message_id, read, played FROM hide_seen_messages WHERE (jid IN (:jids) OR userjid IN (:jids)) AND read = :viewed AND _id > :lastId ORDER BY _id ASC LIMIT :limit")
+    fun getMessagesByReadStatePaged(jids: List<String>, viewed: Int, lastId: Long, limit: Int): List<HideSeenEntity>
+
+    @Query("SELECT _id, jid, userjid, message_id, read, played FROM hide_seen_messages WHERE (jid IN (:jids) OR userjid IN (:jids)) AND played = :viewed AND _id > :lastId ORDER BY _id ASC LIMIT :limit")
+    fun getMessagesByPlayedStatePaged(jids: List<String>, viewed: Int, lastId: Long, limit: Int): List<HideSeenEntity>
 
     @Query("UPDATE hide_seen_messages SET userjid = :userJid WHERE jid = :jid AND message_id = :messageId AND userjid IS NULL")
     fun updateUserJidIfNeeded(jid: String, userJid: String, messageId: String): Int

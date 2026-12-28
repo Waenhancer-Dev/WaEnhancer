@@ -457,10 +457,20 @@ class MessageHistoryStore private constructor(context: Context) {
             }
 
             val isViewedInt = if (viewed) 1 else 0
-            val entities = if (type == ReceiptType.PLAYED) {
-                hideSeenDao.getMessagesByPlayedState(jids, isViewedInt)
-            } else {
-                hideSeenDao.getMessagesByReadState(jids, isViewedInt)
+            val pageSize = 500
+            val entities = mutableListOf<com.wmods.wppenhacer.xposed.core.db.entity.HideSeenEntity>()
+            var lastId = 0L
+            while (true) {
+                val page = if (type == ReceiptType.PLAYED) {
+                    hideSeenDao.getMessagesByPlayedStatePaged(jids, isViewedInt, lastId, pageSize)
+                } else {
+                    hideSeenDao.getMessagesByReadStatePaged(jids, isViewedInt, lastId, pageSize)
+                }
+                if (page.isEmpty()) break
+                entities.addAll(page)
+                val nextId = page.last().id ?: break
+                if (nextId <= lastId || page.size < pageSize) break
+                lastId = nextId
             }
 
             if (entities.isNotEmpty()) {

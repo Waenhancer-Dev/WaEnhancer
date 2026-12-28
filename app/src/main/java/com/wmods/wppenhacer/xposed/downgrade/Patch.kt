@@ -21,10 +21,9 @@ import com.wmods.wppenhacer.xposed.core.FeatureLoader
 object Patch : YukiBaseHooker() {
 
     override fun onHook() {
-        when (Build.VERSION.SDK_INT) {
-            Build.VERSION_CODES.BAKLAVA,
-            Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
-                // CorePatchForV: adds an alternative PackageSetting overload on top of U/T hooks.
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
+                // CorePatchForV+: adds an alternative PackageSetting overload on top of U/T hooks.
                 hookCheckDowngradeReturnNull(
                     utilsClass = "com.android.server.pm.PackageManagerServiceUtils",
                     "com.android.server.pm.PackageSetting",
@@ -33,20 +32,17 @@ object Patch : YukiBaseHooker() {
                 hookCheckDowngradeV34()
             }
 
-            Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> hookCheckDowngradeV34()
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> hookCheckDowngradeV34()
 
-            Build.VERSION_CODES.TIRAMISU -> hookCheckDowngradeReturnNull(
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.TIRAMISU -> hookCheckDowngradeReturnNull(
                 utilsClass = "com.android.server.pm.PackageManagerServiceUtils",
                 "com.android.server.pm.parsing.pkg.AndroidPackage",
                 "android.content.pm.PackageInfoLite"
             )
 
-            Build.VERSION_CODES.S_V2,
-            Build.VERSION_CODES.S,
-            Build.VERSION_CODES.R -> hookApi30to32()
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.R..Build.VERSION_CODES.S_V2 -> hookApi30to32()
 
-            Build.VERSION_CODES.Q,
-            Build.VERSION_CODES.P -> hookApi28to29()
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.Q -> hookApi28to29()
 
             else -> YLog.debug("Patch: Unsupported Android version ${Build.VERSION.SDK_INT}")
         }

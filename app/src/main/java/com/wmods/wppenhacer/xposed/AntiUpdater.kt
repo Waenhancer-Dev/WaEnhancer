@@ -7,7 +7,7 @@ import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.wmods.wppenhacer.xposed.core.FeatureLoader
 import java.io.IOException
 
-object AntiUpdater : YukiBaseHooker() {
+class AntiUpdater : YukiBaseHooker() {
     override fun onHook() {
         if (packageName == "android" || packageName == "system") return
         PackageInstaller::class.resolve().method {

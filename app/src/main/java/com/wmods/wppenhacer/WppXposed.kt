@@ -42,7 +42,7 @@ class WppXposed : YukiHookXposedModule {
 
         loadSystem(Patch)
         loadSystem(ScopeHook)
-        loadApp(hooker = AntiUpdater)
+        loadApp { loadHooker(AntiUpdater()) }
 
         loadApp(FeatureLoader.PACKAGE_WPP, FeatureLoader.PACKAGE_BUSINESS) {
             if (packageName == FeatureLoader.PACKAGE_WPP && !App.isOriginalPackage) return@loadApp
