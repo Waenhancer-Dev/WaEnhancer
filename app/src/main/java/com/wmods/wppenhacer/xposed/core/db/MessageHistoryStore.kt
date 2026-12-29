@@ -7,6 +7,8 @@ import android.util.LruCache
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.wmods.wppenhacer.xposed.core.components.FMessageWpp
+import com.wmods.wppenhacer.xposed.core.db.dao.getMessageIdsByPlayedState
+import com.wmods.wppenhacer.xposed.core.db.dao.getMessageIdsByReadState
 import com.wmods.wppenhacer.xposed.core.db.entity.DeviceEntity
 import com.wmods.wppenhacer.xposed.core.db.entity.HideSeenEntity
 import com.wmods.wppenhacer.xposed.core.db.entity.MessageEntity
@@ -457,20 +459,23 @@ class MessageHistoryStore private constructor(context: Context) {
             }
 
             val isViewedInt = if (viewed) 1 else 0
-            val entities = if (type == ReceiptType.PLAYED) {
-                hideSeenDao.getMessagesByPlayedState(jids, isViewedInt)
+            // Only the message ids are used here; the DAO pages through them
+            // in chunks so a large hide-seen table cannot overflow the
+            // CursorWindow (issue #928).
+            val messageIds = if (type == ReceiptType.PLAYED) {
+                hideSeenDao.getMessageIdsByPlayedState(jids, isViewedInt)
             } else {
-                hideSeenDao.getMessagesByReadState(jids, isViewedInt)
+                hideSeenDao.getMessageIdsByReadState(jids, isViewedInt)
             }
 
-            if (entities.isNotEmpty()) {
+            if (messageIds.isNotEmpty()) {
                 val messages = ArrayList<MessageSeenItem>()
-                for (entity in entities) {
-                    val message = MessageSeenItem(jid, userJid, entity.messageId, viewed)
+                for (messageId in messageIds) {
+                    val message = MessageSeenItem(jid, userJid, messageId, viewed)
                     messages.add(message)
 
                     // Alimenta também o cache individual
-                    val msgCacheKey = createSeenMessageCacheKey(primaryJid, entity.messageId, type)
+                    val msgCacheKey = createSeenMessageCacheKey(primaryJid, messageId, type)
                     seenMessageCache.put(msgCacheKey, message)
                 }
                 seenMessagesListCache.put(cacheKey, messages)
