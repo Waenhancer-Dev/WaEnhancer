@@ -2,6 +2,9 @@ name: Build WhatsApp
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/ios-emoji-font
 
 jobs:
   build:
