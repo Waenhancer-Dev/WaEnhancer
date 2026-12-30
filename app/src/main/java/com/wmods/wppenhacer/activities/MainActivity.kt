@@ -97,7 +97,9 @@ class MainActivity : BaseActivity() {
                     pendingScrollToFragment = -1
                     pendingParentKey = null
                     binding.viewPager.postDelayed({
-                        scrollToPreferenceInCurrentFragment(scrollKey, parentKey)
+                        if (binding.viewPager.currentItem == position) {
+                            scrollToPreferenceInCurrentFragment(scrollKey, parentKey)
+                        }
                     }, 300)
                 }
             }
@@ -167,6 +169,7 @@ class MainActivity : BaseActivity() {
         } ?: return
 
         val parentView = parentFragment.view ?: return
+        if (parentView.findViewById<android.view.View>(R.id.frag_container) == null) return
         parentFragment.childFragmentManager.beginTransaction()
             .replace(R.id.frag_container, subFragment)
             .commitNow()
