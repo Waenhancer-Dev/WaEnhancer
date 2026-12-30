@@ -135,6 +135,13 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
             }
         }
 
+        fun isRevoked(fMessage: FMessageWpp): Boolean {
+            val revokedMessages = messageRevokedMap[fMessage.key.remoteJid.chatKey ?: return false]
+                ?: return false
+            return fMessage.key.messageID in revokedMessages ||
+                originalMessageKeyCache[fMessage.rowId]?.let { it in revokedMessages } == true
+        }
+
         private fun loadRevokedMessagesForJid(fMessage: FMessageWpp) {
             val remoteJid = fMessage.key.remoteJid
             val chatKey = remoteJid.chatKey ?: return
@@ -366,6 +373,8 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
             FIELD_BOUND_MESSAGE_ID,
             boundMessageId
         )
+
+        if (DeletedMessageToggle.isHidden(boundMessageId)) return
 
         // Checked after the reset: a recycled view may carry the mark of another contact.
         val antirevokeValue = getRevokeMode(

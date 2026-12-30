@@ -66,8 +66,18 @@ class ContextMenuActionProvider(
                 val mainPopupWindow = instance as PopupWindow
                 val viewGroup = mainPopupWindow.contentView as ViewGroup
 
-                val fMessageObj = args.filterIsInstance(FMessageWpp.TYPE).first()
+                val fMessageObj = args.filterIsInstance(FMessageWpp.TYPE).firstOrNull()
+                    ?: return@after
                 val fMessage = FMessageWpp(fMessageObj)
+                val actions = providers.mapNotNull { provider ->
+                    try {
+                        provider.createAction(activity, mainPopupWindow, fMessage)
+                    } catch (e: Exception) {
+                        logDebug(e)
+                        null
+                    }
+                }
+                if (actions.isEmpty()) return@after
 
                 val layout =
                     viewGroup.findViewById<LinearLayout>(Utils.getID("reactions_tray_layout", "id"))
@@ -97,10 +107,8 @@ class ContextMenuActionProvider(
                 }
                 layout.addView(scrollView)
 
-                for (provider in providers) {
+                for (action in actions) {
                     try {
-                        val action =
-                            provider.createAction(activity, mainPopupWindow, fMessage) ?: continue
                         val button = buildActionPill(
                             activity = activity,
                             action = action,
