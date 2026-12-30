@@ -29,6 +29,7 @@ import com.wmods.wppenhacer.App
 import com.wmods.wppenhacer.BuildConfig
 import com.wmods.wppenhacer.R
 import com.wmods.wppenhacer.activities.MainActivity
+import com.wmods.wppenhacer.preference.EmojiFontPreference
 import com.wmods.wppenhacer.preference.FloatSeekBarPreference
 import com.wmods.wppenhacer.xposed.utils.Utils
 import rikka.material.preference.MaterialSwitchPreference
@@ -141,7 +142,8 @@ abstract class BasePreferenceFragment : PreferenceFragmentCompat(),
                     value.contains("audio") || value.contains("download") || value.contains("transcription") -> R.drawable.ic_media
 
             value.contains("color") || value.contains("theme") || value.contains("wallpaper") ||
-                    value.contains("bubble") || value.contains("css") || value.contains("animation") ->
+                    value.contains("bubble") || value.contains("css") || value.contains("animation") ||
+                    value.contains("emoji") || value.contains("font") ->
                 R.drawable.ic_dashboard_black_24dp
 
             value.contains("status") || value.contains("home") || value.contains("inicio") -> R.drawable.ic_home_black_24dp
@@ -247,6 +249,10 @@ abstract class BasePreferenceFragment : PreferenceFragmentCompat(),
 
     @SuppressLint("ApplySharedPref")
     private fun updatePreferenceStates(key: String?) {
+        if (key == null || key.startsWith("emoji_font_")) {
+            findPreference<EmojiFontPreference>("emoji_font_mode")?.refreshSummary()
+        }
+
         val changeColorEnabled = prefs.getBoolean("changecolor", false)
         val changeColorMode = prefs.getString("changecolor_mode", "manual")
         val monetAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

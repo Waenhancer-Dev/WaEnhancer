@@ -4302,7 +4302,11 @@ object Unobfuscator {
     private fun findSpanMethods(classLoader: ClassLoader, name: String, paramCount: Int): Array<Method> {
         val visited = linkedSetOf<String>()
         val methods = linkedSetOf<Method>()
-        var frontier = listOf("android.text.style.ImageSpan", "android.text.style.ReplacementSpan")
+        var frontier = listOf(
+            "android.text.style.ImageSpan",
+            "android.text.style.DynamicDrawableSpan",
+            "android.text.style.ReplacementSpan"
+        )
         while (frontier.isNotEmpty()) {
             val next = mutableListOf<String>()
             for (parent in frontier) {

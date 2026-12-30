@@ -4,11 +4,13 @@ import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.yukihookapi.extension.kavaref.hook
 import com.highcapable.yukihookapi.extension.kavaref.hookAll
 import com.highcapable.yukihookapi.hook.param.HookParam
+import com.wmods.wppenhacer.utils.EmojiFontConfig
 import com.wmods.wppenhacer.xposed.core.Feature
 import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
 import com.wmods.wppenhacer.xposed.utils.ReflectionUtils
@@ -24,12 +26,14 @@ class DefaultEmoji(
 ) : Feature(classLoader, xprefs) {
 
     private val minScale = 1.00f
-    private val maxScale = 2.00f
+    private val maxScale = 3.50f
     private val widthPaddingRatio = 0.08f
     private val heightPaddingRatio = 0.10f
 
     private val spanWidths = WeakHashMap<Any, Int>()
     private val drawableMethodCache = WeakHashMap<Class<*>, Method?>()
+    private var emojiConfig: EmojiFontConfig.ResolvedConfig =
+        EmojiFontConfig.resolve(null, null, null, null, false)
 
     override fun doHook() {
         if (xprefs.getBoolean("force_disable_emojis", false)) {
@@ -45,7 +49,23 @@ class DefaultEmoji(
             }
             return
         }
-        if (!xprefs.getBoolean("disable_defemojis", false)) return
+
+        emojiConfig = EmojiFontConfig.resolve(
+            modeValue = xprefs.getString(
+                EmojiFontConfig.KEY_MODE,
+                EmojiFontConfig.Mode.DEFAULT.prefValue
+            ),
+            iosPath = xprefs.getString(EmojiFontConfig.KEY_IOS_PATH, null),
+            customPath = xprefs.getString(EmojiFontConfig.KEY_CUSTOM_PATH, null),
+            revision = xprefs.getString(EmojiFontConfig.KEY_REVISION, null),
+            disableDefaultEmojis = xprefs.getBoolean("disable_defemojis", false)
+        )
+        if (!emojiConfig.shouldHookEmojiSpan) return
+
+        if (emojiConfig.usesCustomFont) {
+            EmojiFontLoader.loadInitial(Utils.application, emojiConfig)
+        }
+
         val sizeMethods = Unobfuscator.loadEmojiSpanGetSizeMethods(classLoader)
         val drawMethods = Unobfuscator.loadEmojiSpanDrawMethods(classLoader)
         sizeMethods.forEach { method ->
@@ -59,13 +79,24 @@ class DefaultEmoji(
         drawMethods.forEach { method ->
             method.hook {
                 before {
-                    drawSystemEmoji(this)
+                    drawEmoji(this)
                 }
             }
         }
     }
 
+    private fun resolveActiveTypeface(): Typeface? {
+        return if (emojiConfig.usesCustomFont) {
+            EmojiFontLoader.getTypeface(Utils.application)
+        } else {
+            null
+        }
+    }
+
     private fun overrideGetSize(param: HookParam) {
+        val customTypeface = resolveActiveTypeface()
+        if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return
+
         val span = param.instanceOrNull ?: return
         val paint = param.args.getOrNull(0) as? Paint ?: return
         val text = param.args.getOrNull(1) as? CharSequence ?: return
@@ -76,14 +107,15 @@ class DefaultEmoji(
         if (!isValidRange(text, start, end)) return
 
         val emojiText = text.subSequence(start, end).toString()
-        if (!isEmojiText(emojiText)) return
+        if (!EmojiFontConfig.isEmojiText(emojiText)) return
         val drawable = getEmojiDrawable(span)
         val drawableBounds = drawable?.bounds ?: Rect()
 
         val emojiPaint = createEmojiPaint(
             paint = paint,
             emojiText = emojiText,
-            drawableBounds = drawableBounds
+            drawableBounds = drawableBounds,
+            customTypeface = customTypeface
         )
 
         val baseWidth = max(
@@ -108,7 +140,10 @@ class DefaultEmoji(
         param.result = finalWidth
     }
 
-    private fun drawSystemEmoji(param: HookParam) {
+    private fun drawEmoji(param: HookParam) {
+        val customTypeface = resolveActiveTypeface()
+        if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return
+
         val canvas = param.args.getOrNull(0) as? Canvas ?: return
         val text = param.args.getOrNull(1) as? CharSequence ?: return
         val start = param.args.getOrNull(2) as? Int ?: return
@@ -120,14 +155,15 @@ class DefaultEmoji(
         if (!isValidRange(text, start, end)) return
 
         val emojiText = text.subSequence(start, end).toString()
-        if (!isEmojiText(emojiText)) return
+        if (!EmojiFontConfig.isEmojiText(emojiText)) return
         val drawable = getEmojiDrawable(param.instanceOrNull)
         val drawableBounds = drawable?.bounds ?: Rect()
 
         val emojiPaint = createEmojiPaint(
             paint = paint,
             emojiText = emojiText,
-            drawableBounds = drawableBounds
+            drawableBounds = drawableBounds,
+            customTypeface = customTypeface
         )
 
         val drawY = calculateCenteredBaseline(
@@ -154,15 +190,22 @@ class DefaultEmoji(
     private fun createEmojiPaint(
         paint: Paint,
         emojiText: String,
-        drawableBounds: Rect
+        drawableBounds: Rect,
+        customTypeface: Typeface?
     ): Paint {
+        val basePaint = Paint(paint).apply {
+            if (customTypeface != null) {
+                typeface = customTypeface
+            }
+        }
+
         val heightScale = calculateHeightScale(
-            paint = paint,
+            paint = basePaint,
             drawableBounds = drawableBounds
         )
 
         val widthScale = calculateWidthScale(
-            paint = paint,
+            paint = basePaint,
             emojiText = emojiText,
             drawableBounds = drawableBounds
         )
@@ -170,7 +213,7 @@ class DefaultEmoji(
         val scale = max(heightScale, widthScale)
             .coerceIn(minScale, maxScale)
 
-        return Paint(paint).apply {
+        return basePaint.apply {
             textSize = paint.textSize * scale
         }
     }
@@ -251,16 +294,6 @@ class DefaultEmoji(
         }.getOrNull() ?: runCatching {
             ReflectionUtils.callMethod(span, "getDrawable") as? Drawable
         }.getOrNull()
-    }
-
-    private fun isEmojiText(text: String): Boolean {
-        if (text.isEmpty()) return false
-        val cp = text.codePointAt(0)
-        if (cp >= 0x1F000) return true
-        if (cp in 0x2190..0x2BFF || cp == 0xA9 || cp == 0xAE || cp == 0x203C || cp == 0x2049) return true
-        if (cp in 0x3030..0x303D || cp == 0x3297 || cp == 0x3299) return true
-        return (cp == '#'.code || cp == '*'.code || cp in '0'.code..'9'.code) &&
-            text.length > 1 && (text.contains('\uFE0F') || text.contains('\u20E3'))
     }
 
     private fun isValidRange(
