@@ -393,7 +393,9 @@ class CustomPrivacy(
             activity.getString(R.string.hidereceipt),
             activity.getString(R.string.ghostmode),
             activity.getString(R.string.ghostmode_r),
-            activity.getString(R.string.block_call)
+            activity.getString(R.string.block_call),
+            activity.getString(R.string.antirevoke),
+            activity.getString(R.string.antirevokestatus)
         )
 
         val itemsKeys = arrayOf(
@@ -402,7 +404,9 @@ class CustomPrivacy(
             "HideReceipt",
             "HideTyping",
             "HideRecording",
-            "BlockCall"
+            "BlockCall",
+            "AntiRevoke",
+            "AntiRevokeStatus"
         )
 
         val json = getJSON(userJid)
@@ -504,15 +508,17 @@ class CustomPrivacy(
             "HideTyping" -> "ghostmode_t"
             "HideRecording" -> "ghostmode_r"
             "BlockCall" -> "call_privacy"
+            "AntiRevoke" -> "antirevoke"
+            "AntiRevokeStatus" -> "antirevokestatus"
             else -> ""
         }
     }
 
     private fun getDefaultPreference(globalKey: String): Boolean {
-        return if (globalKey == "call_privacy") {
-            xprefs.getString(globalKey, "0") == "1"
-        } else {
-            xprefs.getBoolean(globalKey, false)
+        return when (globalKey) {
+            "call_privacy" -> xprefs.getString(globalKey, "0") == "1"
+            "antirevoke", "antirevokestatus" -> xprefs.getString(globalKey, "0") != "0"
+            else -> xprefs.getBoolean(globalKey, false)
         }
     }
 
