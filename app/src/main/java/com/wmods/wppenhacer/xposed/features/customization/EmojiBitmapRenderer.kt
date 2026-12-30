@@ -4,9 +4,12 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.util.LruCache
+import com.wmods.wppenhacer.utils.EmojiBitmapBounds
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -17,11 +20,12 @@ class IosEmojiBitmapDrawable(
 
 object EmojiBitmapRenderer {
 
-    private const val CACHE_MAX_BYTES = 16 * 1024 * 1024
+    private const val CACHE_MAX_BYTES = 20 * 1024 * 1024
     private const val TARGET_INTRINSIC_DP = 32f
-    private const val MIN_RENDER_PX = 128
+    private const val MIN_RENDER_PX = 160
     private const val MAX_RENDER_PX = 192
-    private const val GLYPH_FILL_RATIO = 0.88f
+    private const val SCRATCH_PADDING_SCALE = 1.25f
+    private const val SCRATCH_TEXT_SIZE_RATIO = 0.68f
 
     @Volatile
     private var activeTypefaceIdentity: Int = 0
@@ -59,9 +63,9 @@ object EmojiBitmapRenderer {
         val bitmap = if (cached != null && !cached.isRecycled) {
             cached
         } else {
-            val rendered = renderBitmap(
+            val rendered = renderCroppedBitmap(
                 emojiText = emojiText,
-                sizePx = renderPx,
+                outputSizePx = renderPx,
                 targetDensity = targetDensity,
                 typeface = resolvedTypeface
             ) ?: return null
@@ -72,39 +76,70 @@ object EmojiBitmapRenderer {
         return IosEmojiBitmapDrawable(resources, bitmap)
     }
 
-    private fun renderBitmap(
+    private fun renderCroppedBitmap(
         emojiText: String,
-        sizePx: Int,
+        outputSizePx: Int,
         targetDensity: Int,
         typeface: Typeface
     ): Bitmap? {
-        return runCatching {
-            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            bitmap.density = targetDensity
+        val scratchSize = (outputSizePx * SCRATCH_PADDING_SCALE).roundToInt()
+        val scratch = runCatching {
+            Bitmap.createBitmap(scratchSize, scratchSize, Bitmap.Config.ARGB_8888)
+        }.getOrNull() ?: return null
 
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        try {
+            val drawnTextSize = scratchSize * SCRATCH_TEXT_SIZE_RATIO
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 this.typeface = typeface
                 textAlign = Paint.Align.CENTER
-                textSize = sizePx * 0.80f
+                textSize = drawnTextSize
                 alpha = 255
             }
 
-            val initialMetrics = paint.fontMetrics
-            val lineHeight = initialMetrics.descent - initialMetrics.ascent
-            val measuredWidth = paint.measureText(emojiText)
-            val maxExtent = max(lineHeight, measuredWidth)
-            val targetExtent = sizePx * GLYPH_FILL_RATIO
-            if (maxExtent > 0f) {
-                paint.textSize = (paint.textSize * (targetExtent / maxExtent))
-                    .coerceIn(sizePx * 0.35f, sizePx * 1.15f)
+            val fm = textPaint.fontMetrics
+            val centerX = scratchSize / 2f
+            val baselineY = (scratchSize / 2f) - ((fm.ascent + fm.descent) / 2f)
+            Canvas(scratch).drawText(emojiText, centerX, baselineY, textPaint)
+
+            val pixels = IntArray(scratchSize * scratchSize)
+            scratch.getPixels(pixels, 0, scratchSize, 0, 0, scratchSize, scratchSize)
+
+            val contentBounds = EmojiBitmapBounds.findOpaqueBounds(pixels, scratchSize, scratchSize)
+            val output = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
+            output.density = targetDensity
+
+            val blitPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            if (contentBounds != null) {
+                val targetRect = EmojiBitmapBounds.computeCenteredTargetRect(
+                    source = contentBounds,
+                    outputSize = outputSizePx,
+                    drawnTextSize = drawnTextSize
+                )
+                val src = Rect(
+                    contentBounds.left,
+                    contentBounds.top,
+                    contentBounds.rightExclusive,
+                    contentBounds.bottomExclusive
+                )
+                val dst = RectF(
+                    targetRect.left,
+                    targetRect.top,
+                    targetRect.right,
+                    targetRect.bottom
+                )
+                Canvas(output).drawBitmap(scratch, src, dst, blitPaint)
+            } else {
+                val src = Rect(0, 0, scratchSize, scratchSize)
+                val dst = RectF(0f, 0f, outputSizePx.toFloat(), outputSizePx.toFloat())
+                Canvas(output).drawBitmap(scratch, src, dst, blitPaint)
             }
-
-            val finalMetrics = paint.fontMetrics
-            val centerX = sizePx / 2f
-            val baselineY = (sizePx / 2f) - ((finalMetrics.ascent + finalMetrics.descent) / 2f)
-
-            Canvas(bitmap).drawText(emojiText, centerX, baselineY, paint)
-            bitmap
-        }.getOrNull()
+            return output
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            if (!scratch.isRecycled) {
+                scratch.recycle()
+            }
+        }
     }
 }

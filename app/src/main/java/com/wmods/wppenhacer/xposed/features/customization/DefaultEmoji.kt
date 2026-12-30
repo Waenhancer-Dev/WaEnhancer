@@ -23,19 +23,13 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.ceil
-import kotlin.math.max
+import kotlin.math.roundToInt
 
 class DefaultEmoji(
     classLoader: ClassLoader,
     xprefs: SharedPreferences
 ) : Feature(classLoader, xprefs) {
 
-    private val minScale = 1.00f
-    private val maxScale = 3.50f
-    private val widthPaddingRatio = 0.08f
-    private val heightPaddingRatio = 0.10f
-
-    private val spanWidths = WeakHashMap<Any, Int>()
     private val drawableMethodCache = WeakHashMap<Class<*>, Method?>()
     private var emojiConfig: EmojiFontConfig.ResolvedConfig =
         EmojiFontConfig.resolve(null, null, null, null, false)
@@ -244,48 +238,32 @@ class DefaultEmoji(
         val text = param.args.getOrNull(1) as? CharSequence ?: return
         val start = param.args.getOrNull(2) as? Int ?: return
         val end = param.args.getOrNull(3) as? Int ?: return
-        val fontMetrics = param.args.getOrNull(4) as? Paint.FontMetricsInt
 
         if (!isValidRange(text, start, end)) return
 
         val emojiText = text.subSequence(start, end).toString()
         if (!EmojiFontConfig.isEmojiText(emojiText)) return
+
         val drawable = getEmojiDrawable(span)
-        val drawableBounds = drawable?.bounds ?: Rect()
-
-        val emojiPaint = createEmojiPaint(
-            paint = paint,
-            emojiText = emojiText,
-            drawableBounds = drawableBounds,
-            customTypeface = customTypeface
-        )
-
-        val baseWidth = max(
-            drawableBounds.width().toFloat(),
-            emojiPaint.measureText(emojiText)
-        )
-
-        val paddingSource = max(drawableBounds.width(), paint.textSize.toInt())
-        val widthPadding = ceil(paddingSource * widthPaddingRatio).toInt()
-        val finalWidth = ceil(baseWidth).toInt() + widthPadding
-
-        updateExpandedFontMetrics(
-            paint = emojiPaint,
-            drawableBounds = drawableBounds,
-            target = fontMetrics
-        )
-
-        synchronized(spanWidths) {
-            spanWidths[span] = finalWidth
+        if (drawable is IosEmojiBitmapDrawable) {
+            // EmojiLoader already supplied our tightly-cropped bitmap drawable; keep
+            // WhatsApp's native span width and metrics so adjacent emoji gaps match stock.
+            return
         }
 
-        param.result = finalWidth
+        val drawableBounds = drawable?.bounds ?: Rect()
+        if (drawableBounds.width() > 0) {
+            return
+        }
+
+        param.result = ceil(paint.textSize * 1.15f).toInt()
     }
 
     private fun drawEmoji(param: HookParam) {
         val customTypeface = resolveActiveTypeface()
         if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return
 
+        val span = param.instanceOrNull ?: return
         val canvas = param.args.getOrNull(0) as? Canvas ?: return
         val text = param.args.getOrNull(1) as? CharSequence ?: return
         val start = param.args.getOrNull(2) as? Int ?: return
@@ -298,122 +276,34 @@ class DefaultEmoji(
 
         val emojiText = text.subSequence(start, end).toString()
         if (!EmojiFontConfig.isEmojiText(emojiText)) return
-        val drawable = getEmojiDrawable(param.instanceOrNull)
-        val drawableBounds = drawable?.bounds ?: Rect()
 
-        val emojiPaint = createEmojiPaint(
-            paint = paint,
+        val drawable = getEmojiDrawable(span)
+        if (drawable is IosEmojiBitmapDrawable) {
+            // Let WhatsApp's native EmojiSpan.draw render our IosEmojiBitmapDrawable
+            // using stock bounds, baseline, and spacing.
+            return
+        }
+
+        val replacement = EmojiBitmapRenderer.createDrawable(
+            resources = Utils.application.resources,
             emojiText = emojiText,
-            drawableBounds = drawableBounds,
-            customTypeface = customTypeface
-        )
+            typeface = customTypeface
+        ) ?: return
 
-        val drawY = calculateCenteredBaseline(
-            originalPaint = paint,
-            emojiPaint = emojiPaint,
-            baselineY = y
-        )
+        val drawableBounds = drawable?.bounds ?: Rect()
+        val width = drawableBounds.width().takeIf { it > 0 }
+            ?: ceil(paint.textSize * 1.15f).toInt()
+        val height = drawableBounds.height().takeIf { it > 0 } ?: width
 
-        val spanWidth = synchronized(spanWidths) { spanWidths[param.instanceOrNull] }
-        val drawX = if (spanWidth != null) {
-            x + (spanWidth - emojiPaint.measureText(emojiText)) / 2f
-        } else x
+        val metrics = paint.fontMetrics
+        val centerY = y + (metrics.ascent + metrics.descent) / 2f
+        val left = x.roundToInt()
+        val top = (centerY - height / 2f).roundToInt()
 
-        canvas.drawText(
-            emojiText,
-            drawX,
-            drawY,
-            emojiPaint
-        )
+        replacement.setBounds(left, top, left + width, top + height)
+        replacement.draw(canvas)
 
         param.result = null
-    }
-
-    private fun createEmojiPaint(
-        paint: Paint,
-        emojiText: String,
-        drawableBounds: Rect,
-        customTypeface: Typeface?
-    ): Paint {
-        val basePaint = Paint(paint).apply {
-            if (customTypeface != null) {
-                typeface = customTypeface
-            }
-        }
-
-        val heightScale = calculateHeightScale(
-            paint = basePaint,
-            drawableBounds = drawableBounds
-        )
-
-        val widthScale = calculateWidthScale(
-            paint = basePaint,
-            emojiText = emojiText,
-            drawableBounds = drawableBounds
-        )
-
-        val scale = max(heightScale, widthScale)
-            .coerceIn(minScale, maxScale)
-
-        return basePaint.apply {
-            textSize = paint.textSize * scale
-        }
-    }
-
-    private fun calculateHeightScale(
-        paint: Paint,
-        drawableBounds: Rect
-    ): Float {
-        val targetHeight = drawableBounds.height().toFloat()
-        if (targetHeight <= 0f) return minScale
-
-        val currentHeight = paint.fontMetrics.descent - paint.fontMetrics.ascent
-        if (currentHeight <= 0f) return minScale
-
-        return targetHeight / currentHeight
-    }
-
-    private fun calculateWidthScale(
-        paint: Paint,
-        emojiText: String,
-        drawableBounds: Rect
-    ): Float {
-        val targetWidth = drawableBounds.width().toFloat()
-        if (targetWidth <= 0f) return minScale
-
-        val currentWidth = paint.measureText(emojiText)
-        if (currentWidth <= 0f) return minScale
-
-        return targetWidth / currentWidth
-    }
-
-    private fun calculateCenteredBaseline(
-        originalPaint: Paint,
-        emojiPaint: Paint,
-        baselineY: Int
-    ): Float {
-        val originalMetrics = originalPaint.fontMetrics
-        val emojiMetrics = emojiPaint.fontMetrics
-
-        val originalCenter = baselineY + (originalMetrics.ascent + originalMetrics.descent) / 2f
-        return originalCenter - (emojiMetrics.ascent + emojiMetrics.descent) / 2f
-    }
-
-    private fun updateExpandedFontMetrics(
-        paint: Paint,
-        drawableBounds: Rect,
-        target: Paint.FontMetricsInt?
-    ) {
-        if (target == null) return
-
-        val metrics = paint.fontMetricsInt
-        val paddingSource = max(drawableBounds.height(), paint.textSize.toInt())
-        val padding = ceil(paddingSource * heightPaddingRatio).toInt()
-
-        target.ascent = metrics.ascent - padding
-        target.descent = metrics.descent + padding
-        target.top = metrics.top - padding
-        target.bottom = metrics.bottom + padding
     }
 
     private fun getEmojiDrawable(span: Any?): Drawable? {
