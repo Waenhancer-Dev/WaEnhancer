@@ -1,0 +1,74 @@
+package com.wmods.wppenhacer.utils
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class EmojiSequenceExtractorTest {
+
+    private class FakeCodePointSequence(
+        @Suppress("unused") var cursor: Int = 0,
+        @Suppress("unused") val codePoints: IntArray
+    )
+
+    private class FakeCharSequenceEmoji(
+        @Suppress("unused") var offset: Int,
+        @Suppress("unused") val limit: Int,
+        @Suppress("unused") val text: CharSequence
+    )
+
+    private class FakeMethodBackedSequence(private val values: IntArray) {
+        @Suppress("unused")
+        fun toCodePoints(): IntArray = values
+    }
+
+    @Test
+    fun extractsFromIntArrayBackedSequence() {
+        val grinning = FakeCodePointSequence(codePoints = intArrayOf(0x1F60A))
+        assertEquals("😊", EmojiSequenceExtractor.extractEmojiText(grinning, -1L))
+
+        val prayerSkinTone = FakeCodePointSequence(codePoints = intArrayOf(0x1F64F, 0x1F3FD))
+        assertEquals("🙏🏽", EmojiSequenceExtractor.extractEmojiText(prayerSkinTone, 0x12L))
+
+        val indonesiaFlag = FakeCodePointSequence(codePoints = intArrayOf(0x1F1EE, 0x1F1E9))
+        assertEquals("🇮🇩", EmojiSequenceExtractor.extractEmojiText(indonesiaFlag, -1L))
+    }
+
+    @Test
+    fun extractsFromCharSequenceUsingEmojiIdLengthBits() {
+        val message = "Halo 😊🙏 dunia"
+        val firstEmoji = FakeCharSequenceEmoji(offset = 5, limit = message.length, text = message)
+        assertEquals("😊", EmojiSequenceExtractor.extractEmojiText(firstEmoji, 1L))
+
+        val heartMessage = "Hi ❤️ ok"
+        val heartSeq = FakeCharSequenceEmoji(offset = 3, limit = heartMessage.length, text = heartMessage)
+        // emojiId & 0xF == 1 counts U+2764 and includes trailing U+FE0F
+        assertEquals("❤️", EmojiSequenceExtractor.extractEmojiText(heartSeq, 1L))
+
+        val zwjMessage = "Look 👁️‍🗨️!"
+        val zwjSeq = FakeCharSequenceEmoji(offset = 5, limit = zwjMessage.length, text = zwjMessage)
+        // U+1F441 (1), U+FE0F (skip), U+200D (2), U+1F5E8 (3), trailing U+FE0F
+        assertEquals("👁️‍🗨️", EmojiSequenceExtractor.extractEmojiText(zwjSeq, 3L))
+    }
+
+    @Test
+    fun extractsSingleEmojiWithoutIdAndRejectsPlainSentenceWithoutId() {
+        val singleHeart = FakeCharSequenceEmoji(offset = 0, limit = "❤️".length, text = "❤️")
+        assertEquals("❤️", EmojiSequenceExtractor.extractEmojiText(singleHeart, -1L))
+
+        val mixedSentence = FakeCharSequenceEmoji(offset = 0, limit = "😊 hello".length, text = "😊 hello")
+        assertNull(EmojiSequenceExtractor.extractEmojiText(mixedSentence, -1L))
+    }
+
+    @Test
+    fun rejectsNonEmojiCodePoints() {
+        val plainAscii = FakeCodePointSequence(codePoints = intArrayOf('A'.code))
+        assertNull(EmojiSequenceExtractor.extractEmojiText(plainAscii, -1L))
+    }
+
+    @Test
+    fun fallsBackToZeroArgIntArrayMethod() {
+        val wrapped = FakeMethodBackedSequence(intArrayOf(0x1F525))
+        assertEquals("🔥", EmojiSequenceExtractor.extractEmojiText(wrapped, -1L))
+    }
+}

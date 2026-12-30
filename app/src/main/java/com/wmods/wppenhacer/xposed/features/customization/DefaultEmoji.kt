@@ -1,21 +1,26 @@
 package com.wmods.wppenhacer.xposed.features.customization
 
 import android.content.SharedPreferences
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.view.View
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.yukihookapi.extension.kavaref.hook
 import com.highcapable.yukihookapi.extension.kavaref.hookAll
 import com.highcapable.yukihookapi.hook.param.HookParam
 import com.wmods.wppenhacer.utils.EmojiFontConfig
+import com.wmods.wppenhacer.utils.EmojiSequenceExtractor
 import com.wmods.wppenhacer.xposed.core.Feature
 import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
 import com.wmods.wppenhacer.xposed.utils.ReflectionUtils
 import com.wmods.wppenhacer.xposed.utils.Utils
+import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.max
@@ -83,6 +88,143 @@ class DefaultEmoji(
                 }
             }
         }
+
+        hookEmojiLoaderDrawables()
+        hookEmojiImageViews()
+    }
+
+    private fun hookEmojiLoaderDrawables() {
+        val loaderMethods = runCatching {
+            Unobfuscator.loadEmojiLoaderDrawableMethods(classLoader)
+        }.onFailure {
+            logDebug("loadEmojiLoaderDrawableMethods failed: ${it.message}")
+        }.getOrDefault(emptyArray())
+
+        loaderMethods.forEach { method ->
+            val sequenceParamIndex = findEmojiSequenceParamIndex(method) ?: return@forEach
+            method.hook {
+                before {
+                    val customTypeface = resolveActiveTypeface()
+                    if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
+
+                    val resources = args.getOrNull(0) as? Resources ?: return@before
+                    val sequence = args.getOrNull(sequenceParamIndex) ?: return@before
+                    val emojiId = args.lastOrNull() as? Long ?: -1L
+
+                    val emojiText = EmojiSequenceExtractor.extractEmojiText(sequence, emojiId)
+                        ?: return@before
+                    val drawable = EmojiBitmapRenderer.createDrawable(
+                        resources = resources,
+                        emojiText = emojiText,
+                        typeface = customTypeface
+                    ) ?: return@before
+                    result = drawable
+                }
+            }
+        }
+    }
+
+    private fun hookEmojiImageViews() {
+        val viewClasses = runCatching {
+            Unobfuscator.loadEmojiImageViewClasses(classLoader)
+        }.onFailure {
+            logDebug("loadEmojiImageViewClasses failed: ${it.message}")
+        }.getOrDefault(emptyArray())
+
+        viewClasses.forEach { viewClass ->
+            val fields = collectInstanceFields(viewClass)
+            val emojiArrayField = fields.firstOrNull { it.type == IntArray::class.java }?.apply {
+                isAccessible = true
+            }
+            val drawableField = fields.firstOrNull {
+                Drawable::class.java.isAssignableFrom(it.type)
+            }?.apply {
+                isAccessible = true
+            }
+
+            viewClass.declaredMethods.filter { method ->
+                !Modifier.isStatic(method.modifiers) &&
+                    method.parameterCount == 2 &&
+                    method.parameterTypes[0] == IntArray::class.java &&
+                    Drawable::class.java.isAssignableFrom(method.parameterTypes[1])
+            }.forEach { setterMethod ->
+                setterMethod.hook {
+                    before {
+                        val customTypeface = resolveActiveTypeface()
+                        if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
+
+                        val view = instanceOrNull as? View ?: return@before
+                        val codePoints = args.getOrNull(0) as? IntArray ?: return@before
+                        if (args.getOrNull(1) is IosEmojiBitmapDrawable) return@before
+
+                        val emojiText = EmojiSequenceExtractor.codePointsToString(codePoints)
+                            ?: return@before
+                        if (!EmojiFontConfig.isEmojiText(emojiText)) return@before
+
+                        val replacement = EmojiBitmapRenderer.createDrawable(
+                            resources = view.resources,
+                            emojiText = emojiText,
+                            typeface = customTypeface
+                        ) ?: return@before
+                        args[1] = replacement
+                    }
+                }
+            }
+
+            if (emojiArrayField != null && drawableField != null) {
+                runCatching {
+                    viewClass.getDeclaredMethod("onDraw", Canvas::class.java)
+                }.getOrNull()?.hook {
+                    before {
+                        val customTypeface = resolveActiveTypeface()
+                        if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
+
+                        val view = instanceOrNull as? View ?: return@before
+                        val currentDrawable = runCatching {
+                            drawableField.get(view) as? Drawable
+                        }.getOrNull()
+                        if (currentDrawable is IosEmojiBitmapDrawable) return@before
+
+                        val codePoints = runCatching {
+                            emojiArrayField.get(view) as? IntArray
+                        }.getOrNull() ?: return@before
+                        val emojiText = EmojiSequenceExtractor.codePointsToString(codePoints)
+                            ?: return@before
+                        if (!EmojiFontConfig.isEmojiText(emojiText)) return@before
+
+                        val replacement = EmojiBitmapRenderer.createDrawable(
+                            resources = view.resources,
+                            emojiText = emojiText,
+                            typeface = customTypeface
+                        ) ?: return@before
+                        runCatching { drawableField.set(view, replacement) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun findEmojiSequenceParamIndex(method: Method): Int? {
+        val types = method.parameterTypes
+        for (index in 1 until types.size - 1) {
+            val type = types[index]
+            if (!type.isPrimitive && !type.isInterface && type != Resources::class.java) {
+                return index
+            }
+        }
+        return null
+    }
+
+    private fun collectInstanceFields(clazz: Class<*>): List<Field> {
+        val fields = mutableListOf<Field>()
+        var cursor: Class<*>? = clazz
+        while (cursor != null && cursor != View::class.java && cursor != Any::class.java) {
+            cursor.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) }
+                .forEach(fields::add)
+            cursor = cursor.superclass
+        }
+        return fields
     }
 
     private fun resolveActiveTypeface(): Typeface? {

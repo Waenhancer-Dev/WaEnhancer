@@ -1,0 +1,183 @@
+package com.wmods.wppenhacer.utils
+
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.WeakHashMap
+
+object EmojiSequenceExtractor {
+
+    private sealed class SequenceAccessor {
+        data class IntArrayField(val field: Field) : SequenceAccessor()
+
+        data class CharSequenceFields(
+            val textField: Field,
+            val offsetField: Field?,
+            val limitField: Field?
+        ) : SequenceAccessor()
+
+        data class IntArrayMethod(val method: Method) : SequenceAccessor()
+
+        data object Unsupported : SequenceAccessor()
+    }
+
+    private val accessorCache = WeakHashMap<Class<*>, SequenceAccessor>()
+
+    fun extractEmojiText(sequence: Any?, emojiId: Long): String? {
+        if (sequence == null) return null
+        val accessor = resolveAccessor(sequence.javaClass)
+        val raw = when (accessor) {
+            is SequenceAccessor.IntArrayField -> {
+                val codePoints = runCatching { accessor.field.get(sequence) as? IntArray }.getOrNull()
+                codePoints?.let(::codePointsToString)
+            }
+
+            is SequenceAccessor.CharSequenceFields -> {
+                val text = runCatching { accessor.textField.get(sequence) as? CharSequence }.getOrNull()
+                    ?: return null
+                val startOffset = accessor.offsetField?.let { field ->
+                    runCatching { field.getInt(sequence) }.getOrDefault(0)
+                } ?: 0
+                val limit = accessor.limitField?.let { field ->
+                    runCatching { field.getInt(sequence) }.getOrDefault(text.length)
+                } ?: text.length
+                extractFromCharSequence(text, startOffset, limit, emojiId)
+            }
+
+            is SequenceAccessor.IntArrayMethod -> {
+                val codePoints = runCatching { accessor.method.invoke(sequence) as? IntArray }.getOrNull()
+                codePoints?.let(::codePointsToString)
+            }
+
+            SequenceAccessor.Unsupported -> null
+        } ?: return null
+
+        return raw.takeIf { EmojiFontConfig.isEmojiText(it) }
+    }
+
+    fun codePointsToString(codePoints: IntArray): String? {
+        if (codePoints.isEmpty()) return null
+        val sb = StringBuilder(codePoints.size * 2)
+        for (cp in codePoints) {
+            if (cp <= 0 || !Character.isValidCodePoint(cp)) return null
+            sb.appendCodePoint(cp)
+        }
+        return sb.toString()
+    }
+
+    internal fun extractFromCharSequence(
+        text: CharSequence,
+        startOffset: Int,
+        rawLimit: Int,
+        emojiId: Long
+    ): String? {
+        val limit = rawLimit.coerceIn(0, text.length)
+        if (startOffset < 0 || startOffset >= limit) return null
+
+        if (emojiId != -1L) {
+            val expectedNonFe0fCount = (emojiId and 0xFL).toInt()
+            if (expectedNonFe0fCount <= 0) return null
+
+            var count = 0
+            var offset = 0
+            while (count < expectedNonFe0fCount && startOffset + offset < limit) {
+                val cp = Character.codePointAt(text, startOffset + offset)
+                offset += Character.charCount(cp)
+                if (cp != 0xFE0F) {
+                    count++
+                }
+            }
+            if (count < expectedNonFe0fCount) return null
+
+            if (startOffset + offset < limit &&
+                Character.codePointAt(text, startOffset + offset) == 0xFE0F
+            ) {
+                offset += Character.charCount(0xFE0F)
+            }
+            return text.subSequence(startOffset, startOffset + offset).toString()
+        }
+
+        val remainingLength = limit - startOffset
+        if (remainingLength > 24) return null
+        val candidate = text.subSequence(startOffset, limit).toString()
+        return candidate.takeIf(::isPureEmojiSequence)
+    }
+
+    internal fun isPureEmojiSequence(text: String): Boolean {
+        if (text.isEmpty() || !EmojiFontConfig.isEmojiText(text)) return false
+        var index = 0
+        while (index < text.length) {
+            val cp = text.codePointAt(index)
+            index += Character.charCount(cp)
+            if (Character.isWhitespace(cp) || cp in 'a'.code..'z'.code || cp in 'A'.code..'Z'.code) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun resolveAccessor(clazz: Class<*>): SequenceAccessor {
+        synchronized(accessorCache) {
+            accessorCache[clazz]?.let { return it }
+        }
+
+        val discovered = discoverAccessor(clazz)
+        synchronized(accessorCache) {
+            accessorCache[clazz] = discovered
+        }
+        return discovered
+    }
+
+    private fun discoverAccessor(clazz: Class<*>): SequenceAccessor {
+        val fields = collectInstanceFields(clazz)
+
+        val intArrayField = fields.firstOrNull { it.type == IntArray::class.java }
+        if (intArrayField != null) {
+            intArrayField.isAccessible = true
+            return SequenceAccessor.IntArrayField(intArrayField)
+        }
+
+        val charSeqField = fields.firstOrNull { CharSequence::class.java.isAssignableFrom(it.type) }
+        if (charSeqField != null) {
+            charSeqField.isAccessible = true
+            val intFields = fields.filter { it.type == Int::class.javaPrimitiveType }
+            val offsetField = intFields.firstOrNull { !Modifier.isFinal(it.modifiers) }
+            val limitField = intFields.firstOrNull { Modifier.isFinal(it.modifiers) }
+            offsetField?.isAccessible = true
+            limitField?.isAccessible = true
+            return SequenceAccessor.CharSequenceFields(
+                textField = charSeqField,
+                offsetField = offsetField,
+                limitField = limitField
+            )
+        }
+
+        var cursor: Class<*>? = clazz
+        while (cursor != null && cursor != Any::class.java) {
+            val intArrayMethod = cursor.declaredMethods.firstOrNull {
+                !Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 0 &&
+                    it.returnType == IntArray::class.java
+            }
+            if (intArrayMethod != null) {
+                intArrayMethod.isAccessible = true
+                return SequenceAccessor.IntArrayMethod(intArrayMethod)
+            }
+            cursor = cursor.superclass
+        }
+
+        return SequenceAccessor.Unsupported
+    }
+
+    private fun collectInstanceFields(clazz: Class<*>): List<Field> {
+        val fields = mutableListOf<Field>()
+        var cursor: Class<*>? = clazz
+        while (cursor != null && cursor != Any::class.java) {
+            cursor.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) }
+                .forEach(fields::add)
+            cursor = cursor.superclass
+        }
+        return fields
+    }
+}

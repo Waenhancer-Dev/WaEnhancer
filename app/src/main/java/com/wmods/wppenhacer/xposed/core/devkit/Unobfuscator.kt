@@ -4,9 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.ColorFilter
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.hardware.SensorEventListener
 import android.net.Uri
@@ -4334,6 +4336,69 @@ object Unobfuscator {
     fun loadEmojiSpanGetSizeMethods(classLoader: ClassLoader): Array<Method> {
         return UnobfuscatorCache.getInstance().getMethods(classLoader) {
             findSpanMethods(classLoader, "getSize", 5)
+        }
+    }
+
+    fun loadEmojiLoaderDrawableMethods(classLoader: ClassLoader): Array<Method> {
+        return UnobfuscatorCache.getInstance().getMethods(classLoader) {
+            val candidateClasses = linkedSetOf<ClassData>()
+
+            bridge.findClass {
+                matcher {
+                    usingStrings("👁️‍🗨️", "➕", "➖")
+                }
+            }.forEach(candidateClasses::add)
+
+            if (candidateClasses.isEmpty()) {
+                bridge.findClass {
+                    matcher {
+                        usingStrings("compressed/emojis/emojis.oba")
+                    }
+                }.forEach { clazz ->
+                    candidateClasses.add(clazz)
+                    clazz.fields.forEach { field ->
+                        bridge.findClass {
+                            matcher { className(field.typeName) }
+                        }.forEach(candidateClasses::add)
+                    }
+                }
+            }
+
+            val methods = linkedSetOf<Method>()
+            val resourcesName = Resources::class.java.name
+            val bitmapDrawableName = BitmapDrawable::class.java.name
+            val drawableName = Drawable::class.java.name
+            val longName = Long::class.javaPrimitiveType!!.name
+
+            for (clazz in candidateClasses) {
+                clazz.methods.filter { methodData ->
+                    methodData.isMethod &&
+                        !Modifier.isStatic(methodData.modifiers) &&
+                        (methodData.returnTypeName == bitmapDrawableName ||
+                            methodData.returnTypeName == drawableName) &&
+                        methodData.paramTypes.size in 3..5 &&
+                        methodData.paramTypes.first().name == resourcesName &&
+                        methodData.paramTypes.last().name == longName
+                }.forEach { methodData ->
+                    runCatching { methodData.getMethodInstance(classLoader) }
+                        .getOrNull()
+                        ?.let(methods::add)
+                }
+            }
+
+            methods.toTypedArray()
+        }
+    }
+
+    fun loadEmojiImageViewClasses(classLoader: ClassLoader): Array<Class<*>> {
+        return UnobfuscatorCache.getInstance().getClasses(classLoader) {
+            bridge.findClass {
+                matcher {
+                    className(".EmojiImageView", StringMatchType.EndsWith)
+                }
+            }.mapNotNull { convertRealClass(it, classLoader) }
+                .filter { View::class.java.isAssignableFrom(it) }
+                .toTypedArray()
         }
     }
 
