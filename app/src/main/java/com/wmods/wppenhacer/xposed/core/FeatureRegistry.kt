@@ -154,7 +154,6 @@ internal object FeatureRegistry {
         VideoNoteDownloader::class.java,
         StatusExpirationTime::class.java,
         CaptureDevice::class.java,
-        // After every other row listener, so it hides what they add to the row.
         DeletedMessageToggle::class.java,
         ContextMenuActionProvider::class.java
     )

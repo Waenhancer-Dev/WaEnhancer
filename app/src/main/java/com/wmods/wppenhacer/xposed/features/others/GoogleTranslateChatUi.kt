@@ -29,7 +29,6 @@ import com.wmods.wppenhacer.xposed.core.WppCore
 import com.wmods.wppenhacer.xposed.core.components.AlertDialogWpp
 import com.wmods.wppenhacer.xposed.core.components.FMessageWpp
 import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
-import com.wmods.wppenhacer.xposed.features.general.DeletedMessageToggle
 import com.wmods.wppenhacer.xposed.features.listeners.ConversationItemListener
 import com.wmods.wppenhacer.xposed.features.providers.ContextMenuActionProvider
 import com.wmods.wppenhacer.xposed.utils.DesignUtils
@@ -427,7 +426,7 @@ internal class GoogleTranslateChatUi(
         // Restore only our own output; WhatsApp may already have rebound this recycled view.
         renderedViews.remove(textView)
             ?.let { if (textView.text.toString() == it.rendered) textView.text = it.original }
-        if (message.key.isFromMe || DeletedMessageToggle.isHidden(message.key.messageID)) return
+        if (message.key.isFromMe) return
         val chat = messageChat(message) ?: run { reportOnce("Message chat ID unavailable"); return }
         val selection = config(chat)
         if (!selection.enabled || selection.source == selection.target) return

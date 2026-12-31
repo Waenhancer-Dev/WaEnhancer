@@ -1,24 +1,23 @@
 package com.wmods.wppenhacer.xposed.features.general
 
 import android.content.SharedPreferences
-import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
+import android.view.Menu
 import androidx.core.content.edit
-import androidx.core.view.children
 import com.wmods.wppenhacer.R
 import com.wmods.wppenhacer.xposed.core.Feature
 import com.wmods.wppenhacer.xposed.core.WppCore
+import com.wmods.wppenhacer.xposed.core.components.FMessageWpp
 import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
 import com.wmods.wppenhacer.xposed.features.listeners.ConversationItemListener
-import com.wmods.wppenhacer.xposed.features.providers.ContextMenuActionProvider
-import com.wmods.wppenhacer.xposed.utils.DesignUtils
-import com.wmods.wppenhacer.xposed.utils.Utils
+import com.wmods.wppenhacer.xposed.utils.ReflectionUtils
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lets the user show a message kept by [AntiRevoke] as deleted, and bring it back. Only the chat
- * row changes: the stored message is never modified, so restoring can't lose content.
+ * Lets the user show a message kept by [AntiRevoke] as deleted, and bring it back, from the menu of
+ * the selected messages. The chat gets WhatsApp's own revoked version of the message, so WhatsApp
+ * draws its own deleted row. The stored message is never modified, so restoring can't lose content.
  */
 class DeletedMessageToggle(classLoader: ClassLoader, preferences: SharedPreferences) :
     Feature(classLoader, preferences) {
@@ -42,89 +41,104 @@ class DeletedMessageToggle(classLoader: ClassLoader, preferences: SharedPreferen
         }
     }
 
+    private val converted = ConcurrentHashMap<String, Any>()
+
+    private val keyField by lazy { Unobfuscator.loadMessageKeyField(classLoader) }
+
+    private val revokedConstructor by lazy {
+        Unobfuscator.loadRevokedFMessageConstructor(classLoader)
+    }
+
+    // Row id and sort id: the constructor leaves them unset, the chat list needs them.
+    private val idFields by lazy {
+        FMessageWpp.TYPE.declaredFields.filter {
+            it.type == Long::class.javaPrimitiveType && Modifier.isVolatile(it.modifiers)
+        }.onEach { it.isAccessible = true }
+    }
+
     override fun doHook() {
-        ContextMenuActionProvider.register { _, _, fMessage ->
-            val messageId = fMessage.key.messageID
-            val hidden = isHidden(messageId)
-            if (!hidden && !AntiRevoke.isRevoked(fMessage)) return@register null
+        // Resolve everything first: with a hook missing, a hidden message couldn't be restored.
+        revokedConstructor.isAccessible = true
+        val getItemMethod = Unobfuscator.loadConversationAdapterGetItemMethod(classLoader)
+        val refreshMethod = Unobfuscator.loadRefreshConversationMethod(classLoader)
+        val menuMethods = Unobfuscator.loadMessageSelectionMenuMethods(classLoader)
 
-            ContextMenuActionProvider.ContextMenuAction(
-                title = Utils.getString(
-                    if (hidden) R.string.restore_message else R.string.show_as_deleted
-                )
-            ) {
-                setHidden(messageId, !hidden)
-                ConversationItemListener.notifyDataSetChanged()
-            }
+        hookSelectionMenu(menuMethods)
+        getItemMethod.hook {
+            after { result = result?.let(::toRevokedIfHidden) }
+        }
+        refreshMethod.hook {
+            before { args[1] = args[1]?.let(::toRevokedIfHidden) }
+        }
+    }
+
+    private fun hookSelectionMenu(menuMethods: Array<Method>) {
+        val menuClass = menuMethods.first().declaringClass
+        val selectedMessagesMethods = menuClass.declaredMethods.filter {
+            it.parameterCount == 0 && it.returnType == Collection::class.java
+        }
+        // Called by WhatsApp after each action to end the selection.
+        val endSelectionMethod = menuClass.interfaces.flatMap { it.methods.toList() }.single {
+            it.parameterCount == 0 && it.returnType == Void.TYPE
         }
 
-        // WhatsApp must always get the row back untouched, or a recycled row would stay hidden.
-        Unobfuscator.loadConversationAdapterGetViewMethod(classLoader).hook {
-            before { (args[1] as? ViewGroup)?.let(::showContent) }
-        }
-        ConversationItemListener.addListener { fMessage, row ->
-            if (isHidden(fMessage.key.messageID)) hideContent(row)
-        }
-        runCatching {
-            Unobfuscator.loadRefreshConversationMethod(classLoader).hook {
-                before { (args[0] as? ViewGroup)?.let(::showContent) }
+        menuMethods.forEach { menuMethod ->
+            menuMethod.hook {
+                // WhatsApp hides the items it doesn't know, so add it again every time.
+                before { (args[0] as Menu).removeItem(R.string.show_as_deleted) }
                 after {
-                    val row = args[0] as? ViewGroup ?: return@after
-                    val messageId = ConversationItemListener.getBoundMessageId(row) ?: return@after
-                    if (isHidden(messageId)) hideContent(row)
-                }
-            }
-        }.onFailure { logDebug(it) }
-    }
+                    val callback = instance
+                    val messages = selectedMessagesMethods
+                        .flatMap { it.invoke(callback) as? Collection<*> ?: emptyList<Any>() }
+                        .filterNotNull()
+                    if (messages.isEmpty()) return@after
 
-    private fun hideContent(row: ViewGroup) {
-        showContent(row)
-        val dateView = row.findViewById<TextView>(Utils.getID("date", "id")) ?: return
-        val textView = row.findViewById<TextView>(Utils.getID("message_text", "id"))
-            ?.takeIf { it.visibility == View.VISIBLE }
-        val senderView = row.findViewById<View>(Utils.getID("name_in_group", "id"))
+                    val messageIds = messages.map(::getMessageId)
+                    val hidden = messageIds.all(::isHidden)
+                    if (!hidden && !messages.all { AntiRevoke.isRevoked(FMessageWpp(it)) }) {
+                        return@after
+                    }
 
-        val visibleViews = listOfNotNull(dateView, textView, senderView)
-        val ancestors = visibleViews.flatMapTo(HashSet<View>()) { view ->
-            generateSequence(view.parent as? View) { it.parent as? View }.takeWhile { it !== row }
-        }
-        val undo = ArrayList<() -> Unit>()
-
-        fun hideOthers(group: ViewGroup) {
-            for (child in group.children) {
-                if (child in visibleViews) continue
-                if (child in ancestors) {
-                    hideOthers(child as ViewGroup)
-                } else if (child.visibility != View.GONE) {
-                    val visibility = child.visibility
-                    child.visibility = View.GONE
-                    undo += { child.visibility = visibility }
+                    (args[0] as Menu).add(
+                        0,
+                        R.string.show_as_deleted,
+                        0,
+                        if (hidden) R.string.restore_message else R.string.show_as_deleted
+                    ).setOnMenuItemClickListener {
+                        messageIds.forEach { id ->
+                            setHidden(id, !hidden)
+                            converted.remove(id)
+                        }
+                        endSelectionMethod.invoke(callback)
+                        ConversationItemListener.notifyDataSetChanged()
+                        true
+                    }
                 }
             }
         }
-        hideOthers(row)
-
-        val label = Utils.getString(R.string.this_message_was_deleted)
-        val labelView = textView ?: dateView
-        val originalText = labelView.text
-        undo += { labelView.text = originalText }
-        if (textView != null) {
-            textView.text = label
-        } else {
-            // Media rows have no text view, and draw the date in white over the picture.
-            val originalColors = dateView.textColors
-            undo += { dateView.setTextColor(originalColors) }
-            dateView.setTextColor(DesignUtils.getPrimaryTextColor())
-            dateView.text = "$label | $originalText"
-        }
-        row.setTag(R.string.show_as_deleted, undo)
     }
 
-    private fun showContent(row: ViewGroup) {
-        val undo = row.getTag(R.string.show_as_deleted) as? List<*> ?: return
-        row.setTag(R.string.show_as_deleted, null)
-        @Suppress("UNCHECKED_CAST")
-        (undo as List<() -> Unit>).forEach { it() }
+    private fun getMessageId(message: Any): String =
+        ReflectionUtils.getObjectField(keyField.get(message), "A01") as String
+
+    private fun toRevokedIfHidden(message: Any): Any {
+        if (hiddenMessages.isEmpty() || revokedConstructor.declaringClass.isInstance(message)) {
+            return message
+        }
+        val messageId = getMessageId(message)
+        if (!isHidden(messageId)) return message
+
+        // The chat compares messages by identity, so always return the same instance.
+        return converted.getOrPut(messageId) {
+            runCatching {
+                revokedConstructor.newInstance(
+                    message, keyField.get(message), FMessageWpp(message).timeStamp
+                ).also { copy -> idFields.forEach { it.setLong(copy, it.getLong(message)) } }
+            }.getOrElse {
+                logDebug(it)
+                return message
+            }
+        }
     }
 
     override fun getPluginName(): String = "Deleted Message Toggle"
