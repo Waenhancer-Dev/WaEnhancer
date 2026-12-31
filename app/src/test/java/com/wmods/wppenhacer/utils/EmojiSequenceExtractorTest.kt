@@ -1,7 +1,9 @@
 package com.wmods.wppenhacer.utils
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmojiSequenceExtractorTest {
@@ -70,5 +72,29 @@ class EmojiSequenceExtractorTest {
     fun fallsBackToZeroArgIntArrayMethod() {
         val wrapped = FakeMethodBackedSequence(intArrayOf(0x1F525))
         assertEquals("🔥", EmojiSequenceExtractor.extractEmojiText(wrapped, -1L))
+    }
+
+    @Test
+    fun detectsEmojiAndReactionContextNames() {
+        assertTrue(EmojiSequenceExtractor.isEmojiOrReactionContextName("com.whatsapp.emoji.EmojiContainerView"))
+        assertTrue(EmojiSequenceExtractor.isEmojiOrReactionContextName("com.whatsapp.emoji.search.EmojiSearchKeyboardContainer"))
+        assertTrue(EmojiSequenceExtractor.isEmojiOrReactionContextName("emoji_image"))
+        assertTrue(EmojiSequenceExtractor.isEmojiOrReactionContextName("reaction_tray_item"))
+
+        assertFalse(EmojiSequenceExtractor.isEmojiOrReactionContextName(null))
+        assertFalse(EmojiSequenceExtractor.isEmojiOrReactionContextName("contact_photo"))
+        assertFalse(EmojiSequenceExtractor.isEmojiOrReactionContextName("com.whatsapp.WaImageView"))
+    }
+
+    @Test
+    fun validatesStockEmojiBitmapDimensions() {
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(64, 64))
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(72, 72))
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(128, 128))
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(64, 62))
+
+        assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(8, 8))
+        assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(512, 512))
+        assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(160, 48))
     }
 }

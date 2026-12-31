@@ -4343,26 +4343,59 @@ object Unobfuscator {
         return UnobfuscatorCache.getInstance().getMethods(classLoader) {
             val candidateClasses = linkedSetOf<ClassData>()
 
+            // 1. Direct classes referencing emojis.oba or regular_emoji
             bridge.findClass {
                 matcher {
-                    usingStrings("👁️‍🗨️", "➕", "➖")
+                    usingStrings(listOf("emojis.oba"), StringMatchType.Contains)
+                }
+            }.forEach { clazz ->
+                candidateClasses.add(clazz)
+                clazz.fields.forEach { field ->
+                    bridge.findClass {
+                        matcher { className(field.typeName) }
+                    }.forEach(candidateClasses::add)
+                }
+            }
+
+            bridge.findClass {
+                matcher {
+                    usingStrings("regular_emoji")
                 }
             }.forEach(candidateClasses::add)
 
-            if (candidateClasses.isEmpty()) {
-                bridge.findClass {
-                    matcher {
-                        usingStrings("compressed/emojis/emojis.oba")
-                    }
-                }.forEach { clazz ->
-                    candidateClasses.add(clazz)
-                    clazz.fields.forEach { field ->
-                        bridge.findClass {
-                            matcher { className(field.typeName) }
-                        }.forEach(candidateClasses::add)
+            // 2. Classes holding a WhatsAppOpenboxArchive field (EmojiLoader in WA 2.24–2.26+)
+            bridge.findClass {
+                matcher {
+                    fields {
+                        add {
+                            type = "com.whatsapp.superpack.WhatsAppOpenboxArchive"
+                        }
                     }
                 }
+            }.forEach(candidateClasses::add)
+
+            // 3. Classes referencing dark-mode symbol list on EmojiLoader
+            bridge.findClass {
+                matcher {
+                    usingStrings("➕", "➖", "➗")
+                }
+            }.forEach(candidateClasses::add)
+
+            // 4. Expand one hop to classes that hold any candidate archive helper in a field
+            val extraHolders = linkedSetOf<ClassData>()
+            for (candidate in candidateClasses) {
+                if (candidate.name.startsWith("android.") || candidate.name.startsWith("java.")) continue
+                bridge.findClass {
+                    matcher {
+                        fields {
+                            add {
+                                type = candidate.name
+                            }
+                        }
+                    }
+                }.forEach(extraHolders::add)
             }
+            candidateClasses.addAll(extraHolders)
 
             val methods = linkedSetOf<Method>()
             val resourcesName = Resources::class.java.name
@@ -4373,12 +4406,11 @@ object Unobfuscator {
             for (clazz in candidateClasses) {
                 clazz.methods.filter { methodData ->
                     methodData.isMethod &&
-                        !Modifier.isStatic(methodData.modifiers) &&
                         (methodData.returnTypeName == bitmapDrawableName ||
                             methodData.returnTypeName == drawableName) &&
-                        methodData.paramTypes.size in 3..5 &&
-                        methodData.paramTypes.first().name == resourcesName &&
-                        methodData.paramTypes.last().name == longName
+                        methodData.paramTypes.size in 3..6 &&
+                        methodData.paramTypes.any { it.name == resourcesName } &&
+                        methodData.paramTypes.any { it.name == longName }
                 }.forEach { methodData ->
                     runCatching { methodData.getMethodInstance(classLoader) }
                         .getOrNull()

@@ -116,6 +116,18 @@ object EmojiSequenceExtractor {
         return true
     }
 
+    fun isEmojiOrReactionContextName(name: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        return name.contains("emoji", ignoreCase = true) ||
+            name.contains("reaction", ignoreCase = true)
+    }
+
+    fun isStockEmojiBitmapSize(width: Int, height: Int): Boolean {
+        if (width !in 16..192 || height !in 16..192) return false
+        val diff = kotlin.math.abs(width - height)
+        return diff <= maxOf(4, maxOf(width, height) / 8)
+    }
+
     private fun resolveAccessor(clazz: Class<*>): SequenceAccessor {
         synchronized(accessorCache) {
             accessorCache[clazz]?.let { return it }
