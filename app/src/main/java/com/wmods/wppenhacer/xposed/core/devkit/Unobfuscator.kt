@@ -744,6 +744,74 @@ object Unobfuscator {
         }
     }
 
+    /** Same conversion WhatsApp uses when a message is revoked: (original, key, revokeTimestamp). */
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadRevokedFMessageConstructor(classLoader: ClassLoader): Constructor<*> {
+        return UnobfuscatorCache.getInstance().getConstructor(classLoader) {
+            bridge.findMethod {
+                matcher {
+                    name = "<init>"
+                    paramTypes(
+                        loadFMessageClass(classLoader).name,
+                        loadMessageKeyField(classLoader).type.name,
+                        Long::class.java.name
+                    )
+                }
+            }.single().getConstructorInstance(classLoader)
+        }
+    }
+
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadConversationAdapterGetItemMethod(classLoader: ClassLoader): Method {
+        return UnobfuscatorCache.getInstance().getMethod(classLoader) {
+            val fMessageClass = loadFMessageClass(classLoader)
+            loadConversationAdapterGetViewMethod(classLoader).declaringClass.declaredMethods.single {
+                it.returnType == fMessageClass &&
+                        it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+            }
+        }
+    }
+
+    /** Create and prepare callbacks of the menu shown while messages are selected. */
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadMessageSelectionMenuMethods(classLoader: ClassLoader): Array<Method> {
+        return UnobfuscatorCache.getInstance().getMethods(classLoader) {
+            bridge.findClass {
+                matcher {
+                    addUsingString("conversation/selectionended", StringMatchType.Equals)
+                }
+            }.map { it.getInstance(classLoader) }
+                .single { Modifier.isAbstract(it.modifiers) }
+                .declaredMethods
+                .filter { it.parameterCount == 2 && it.parameterTypes[0] == Menu::class.java }
+                .toTypedArray()
+        }
+    }
+
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadStarredMessagesActivityClass(classLoader: ClassLoader): Class<*> {
+        return UnobfuscatorCache.getInstance().getClass(classLoader) {
+            findFirstClassUsingName(classLoader, StringMatchType.EndsWith, ".StarredMessagesActivity")
+        }
+    }
+
+    /** Gives the starred messages screen the messages to show: (screen, messages). */
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadStarredMessagesSetListMethod(classLoader: ClassLoader): Method {
+        return UnobfuscatorCache.getInstance().getMethod(classLoader) {
+            val screenClass = loadStarredMessagesActivityClass(classLoader).superclass
+            screenClass.declaredMethods.single {
+                Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
+                        it.parameterTypes.contentEquals(arrayOf(screenClass, List::class.java))
+            }
+        }
+    }
+
     @JvmStatic
     @Throws(Exception::class)
     fun loadRefreshConversationMethod(classLoader: ClassLoader): Method {

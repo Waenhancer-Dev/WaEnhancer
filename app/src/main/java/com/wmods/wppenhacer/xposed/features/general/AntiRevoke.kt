@@ -22,6 +22,7 @@ import com.wmods.wppenhacer.xposed.core.db.MessageStore
 import com.wmods.wppenhacer.xposed.core.devkit.Unobfuscator
 import com.wmods.wppenhacer.xposed.core.devkit.UnobfuscatorCache
 import com.wmods.wppenhacer.xposed.features.listeners.ConversationItemListener
+import com.wmods.wppenhacer.xposed.features.privacy.CustomPrivacy
 import com.wmods.wppenhacer.xposed.utils.ReflectionUtils
 import com.wmods.wppenhacer.xposed.utils.Utils
 import com.wmods.wppenhacer.xposed.utils.YukiLog
@@ -134,6 +135,13 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
             }
         }
 
+        fun isRevoked(fMessage: FMessageWpp): Boolean {
+            val revokedMessages = messageRevokedMap[fMessage.key.remoteJid.chatKey ?: return false]
+                ?: return false
+            return fMessage.key.messageID in revokedMessages ||
+                originalMessageKeyCache[fMessage.rowId]?.let { it in revokedMessages } == true
+        }
+
         private fun loadRevokedMessagesForJid(fMessage: FMessageWpp) {
             val remoteJid = fMessage.key.remoteJid
             val chatKey = remoteJid.chatKey ?: return
@@ -236,8 +244,9 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
                 val fstatus = fStatusKey.fStatus ?: return@before
                 val fMessage = fstatus.fMessage
                 if (fMessage == null) {
-                    val revokeMode = xprefs.getString("antirevokestatus", "0")?.toIntOrNull() ?: 0
-                    if (!fStatusKey.isFromMe && revokeMode != 0) {
+                    if (!fStatusKey.isFromMe &&
+                        getRevokeMode("antirevokestatus", fStatusKey.senderJid) != 0
+                    ) {
                         persistStatusRevokeWithoutFMessage(fStatusKey)
                         result = blockedStatusRevokeResult(method.returnType)
                     }
@@ -324,6 +333,14 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
         }
     }
 
+    private fun getRevokeMode(prefKey: String, jid: FMessageWpp.UserJid): Int {
+        val globalMode = xprefs.getString(prefKey, "0")?.toIntOrNull() ?: 0
+        val customKey = if (prefKey == "antirevokestatus") "AntiRevokeStatus" else "AntiRevoke"
+        val enabled = CustomPrivacy.getJSON(jid).optBoolean(customKey, globalMode != 0)
+        // Enabled only for this contact: there is no global display style, so show the text.
+        return if (enabled) globalMode.coerceAtLeast(1) else 0
+    }
+
     private fun revokeTargetId(revoke: Any): String? {
         var cls: Class<*>? = revoke.javaClass
         while (cls != null && cls != FMessageWpp.TYPE) {
@@ -346,8 +363,6 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
         boundView: View? = null
     ) {
         if (dateTextView == null) return
-        val antirevokeValue = xprefs.getString(antirevokeType, "0")?.toIntOrNull() ?: 0
-        if (antirevokeValue == 0) return
 
         val key = fMessage.key
         val boundMessageId = key.messageID
@@ -358,6 +373,15 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
             FIELD_BOUND_MESSAGE_ID,
             boundMessageId
         )
+
+        if (DeletedMessageToggle.isHidden(boundMessageId)) return
+
+        // Checked after the reset: a recycled view may carry the mark of another contact.
+        val antirevokeValue = getRevokeMode(
+            antirevokeType,
+            if (key.remoteJid.isStatus) fMessage.userJid else key.remoteJid
+        )
+        if (antirevokeValue == 0) return
 
         val chatKey = key.remoteJid.chatKey ?: return
         val rowId = fMessage.rowId
@@ -575,10 +599,12 @@ class AntiRevoke(loader: ClassLoader, preferences: SharedPreferences) :
             }
         }
 
-        val revokeBoolean = xprefs.getString(
-            if (fMessage.key.remoteJid.isStatus) "antirevokestatus" else "antirevoke",
-            "0"
-        )?.toIntOrNull() ?: 0
+        val remoteJid = fMessage.key.remoteJid
+        val revokeBoolean = if (remoteJid.isStatus) {
+            getRevokeMode("antirevokestatus", fMessage.userJid)
+        } else {
+            getRevokeMode("antirevoke", remoteJid)
+        }
 
         if (revokeBoolean == 0) return 0
 
