@@ -269,6 +269,33 @@ class MessageStore private constructor() {
         return sqLiteDatabase
     }
 
+    /** Newest first. An edited message is also found by the key it had before the edit. */
+    fun getRowIdsByKeys(messageKeys: Collection<String>): List<Long> {
+        val db = getDatabase() ?: return emptyList()
+        val sortIds = HashMap<Long, Long>()
+        try {
+            // Every key is bound twice and SQLite may accept only 999 arguments.
+            for (keys in messageKeys.chunked(400)) {
+                val placeholders = keys.joinToString(",") { "?" }
+                db.rawQuery(
+                    """
+                    SELECT _id, sort_id FROM message
+                    WHERE key_id IN ($placeholders) OR _id IN (
+                        SELECT parent_message_row_id FROM message_add_on
+                        WHERE key_id IN ($placeholders)
+                    )
+                    """.trimIndent(),
+                    (keys + keys).toTypedArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) sortIds[cursor.getLong(0)] = cursor.getLong(1)
+                }
+            }
+        } catch (e: Exception) {
+            YukiLog.log(e)
+        }
+        return sortIds.keys.sortedByDescending { sortIds[it] }
+    }
+
     @SuppressLint("Recycle")
     @Synchronized
     fun getFirstMessageInfosByChatRawJid(rawJid: String, limit: Int): List<MessageInfo> {

@@ -525,6 +525,7 @@
     <string name="search_start_typing">Start typing to search features</string>
     <string name="restore_message">Restore</string>
     <string name="show_as_deleted">Show as deleted</string>
+    <string name="no_deleted_messages">No deleted messages in this chat</string>
     <string name="restore_feature_title">Restore Feature</string>
     <string name="restore_feature_desc">"Coming soon!"</string>
     <string name="action_follow_developer">Coming soon!</string>

@@ -793,6 +793,27 @@ object Unobfuscator {
 
     @JvmStatic
     @Throws(Exception::class)
+    fun loadStarredMessagesActivityClass(classLoader: ClassLoader): Class<*> {
+        return UnobfuscatorCache.getInstance().getClass(classLoader) {
+            findFirstClassUsingName(classLoader, StringMatchType.EndsWith, ".StarredMessagesActivity")
+        }
+    }
+
+    /** Gives the starred messages screen the messages to show: (screen, messages). */
+    @JvmStatic
+    @Throws(Exception::class)
+    fun loadStarredMessagesSetListMethod(classLoader: ClassLoader): Method {
+        return UnobfuscatorCache.getInstance().getMethod(classLoader) {
+            val screenClass = loadStarredMessagesActivityClass(classLoader).superclass
+            screenClass.declaredMethods.single {
+                Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
+                        it.parameterTypes.contentEquals(arrayOf(screenClass, List::class.java))
+            }
+        }
+    }
+
+    @JvmStatic
+    @Throws(Exception::class)
     fun loadRefreshConversationMethod(classLoader: ClassLoader): Method {
         return UnobfuscatorCache.getInstance().getMethod(classLoader) {
             bridge.findMethod {
