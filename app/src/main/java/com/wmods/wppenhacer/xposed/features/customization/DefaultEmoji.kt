@@ -11,6 +11,8 @@ import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.view.ViewStub
+import android.widget.FrameLayout
 import android.widget.ImageView
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.yukihookapi.extension.kavaref.hook
@@ -178,12 +180,10 @@ class DefaultEmoji(
                     val existingDrawable = imageView.drawable
                     if (existingDrawable is IosEmojiInsetDrawable) return@after
                     if (existingDrawable is IosEmojiBitmapDrawable) {
-                        if (isLottieEmojiTarget(imageView, null)) {
+                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
+                        if (insetFraction > 0f) {
                             imageView.setImageDrawable(
-                                EmojiBitmapRenderer.wrapWithInset(
-                                    existingDrawable,
-                                    resolveLottieInsetFraction(imageView)
-                                )
+                                EmojiBitmapRenderer.wrapWithInset(existingDrawable, insetFraction)
                             )
                         }
                         return@after
@@ -216,11 +216,9 @@ class DefaultEmoji(
 
                     val imageView = instanceOrNull as? ImageView ?: return@before
                     if (drawable is IosEmojiBitmapDrawable) {
-                        if (isLottieEmojiTarget(imageView, null)) {
-                            args[0] = EmojiBitmapRenderer.wrapWithInset(
-                                drawable,
-                                resolveLottieInsetFraction(imageView)
-                            )
+                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
+                        if (insetFraction > 0f) {
+                            args[0] = EmojiBitmapRenderer.wrapWithInset(drawable, insetFraction)
                         }
                         return@before
                     }
@@ -260,12 +258,10 @@ class DefaultEmoji(
                     val currentDrawable = imageView.drawable ?: return@after
                     if (currentDrawable is IosEmojiInsetDrawable) return@after
                     if (currentDrawable is IosEmojiBitmapDrawable) {
-                        if (isLottieEmojiTarget(imageView, null)) {
+                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
+                        if (insetFraction > 0f) {
                             imageView.setImageDrawable(
-                                EmojiBitmapRenderer.wrapWithInset(
-                                    currentDrawable,
-                                    resolveLottieInsetFraction(imageView)
-                                )
+                                EmojiBitmapRenderer.wrapWithInset(currentDrawable, insetFraction)
                             )
                         }
                         return@after
@@ -297,12 +293,13 @@ class DefaultEmoji(
         emojiText: String,
         customTypeface: Typeface?
     ): Drawable? {
-        return if (isLottieEmojiTarget(imageView, originalDrawable)) {
+        val insetFraction = resolveImageViewInsetFraction(imageView, originalDrawable)
+        return if (insetFraction > 0f) {
             EmojiBitmapRenderer.createInsetDrawable(
                 resources = imageView.resources,
                 emojiText = emojiText,
                 typeface = customTypeface,
-                insetFraction = resolveLottieInsetFraction(imageView)
+                insetFraction = insetFraction
             )
         } else {
             EmojiBitmapRenderer.createDrawable(
@@ -311,6 +308,42 @@ class DefaultEmoji(
                 typeface = customTypeface
             )
         }
+    }
+
+    private fun resolveImageViewInsetFraction(
+        imageView: ImageView,
+        originalDrawable: Drawable?
+    ): Float {
+        if (isLottieEmojiTarget(imageView, originalDrawable)) {
+            return resolveLottieInsetFraction(imageView)
+        }
+        if (isSingleEmojiBubbleImageView(imageView)) {
+            return EmojiBitmapBounds.SINGLE_EMOJI_BUBBLE_INSET_FRACTION
+        }
+        return 0f
+    }
+
+    private fun isSingleEmojiBubbleImageView(imageView: ImageView): Boolean {
+        val className = imageView.javaClass.name
+        if (className.contains("EmojiImageView", ignoreCase = true)) return false
+
+        val parentFrame = imageView.parent as? FrameLayout ?: return false
+        if (parentFrame.clipChildren) return false
+
+        for (i in 0 until parentFrame.childCount) {
+            val sibling = parentFrame.getChildAt(i)
+            if (sibling === imageView) continue
+            if (sibling is ViewStub || hasLottieClassInHierarchy(sibling.javaClass)) {
+                return true
+            }
+        }
+
+        if (isInsideEmojiOrReactionContext(imageView)) return false
+        val width = imageView.layoutParams?.width?.takeIf { it > 0 } ?: imageView.width
+        val height = imageView.layoutParams?.height?.takeIf { it > 0 } ?: imageView.height
+        val density = imageView.resources.displayMetrics.density
+        val minBubblePx = (44f * density).roundToInt()
+        return width >= minBubblePx && height >= minBubblePx && kotlin.math.abs(width - height) <= 4
     }
 
     private fun isLottieEmojiTarget(

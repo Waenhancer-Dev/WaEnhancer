@@ -72,21 +72,23 @@ class EmojiBitmapBoundsTest {
 
     @Test
     fun computesDynamicAndFallbackOversizedContainerInsetFraction() {
-        // 2x oversized Lottie view centered over a single-emoji bubble -> 0.25 inset per side
+        // 1.5x oversized Lottie view over a single-emoji bubble keeps at least 0.25 inset per side
+        // so tightly cropped iOS glyphs match standard static single-emoji visual size.
         assertEquals(
             0.25f,
             EmojiBitmapBounds.computeOversizedContainerInsetFraction(
-                viewSizePx = 240,
-                parentContentSizePx = 120
+                viewSizePx = 152,
+                parentContentSizePx = 102
             ),
             0.001f
         )
 
-        // Moderate 1.5x container -> ~0.167 inset per side
+        // 2x oversized Lottie view over a single-emoji bubble clamps inset at 0.28 per side
+        // so the rendered emoji stays around 44% of the oversized canvas (never too tiny).
         assertEquals(
-            1f / 6f,
+            0.28f,
             EmojiBitmapBounds.computeOversizedContainerInsetFraction(
-                viewSizePx = 180,
+                viewSizePx = 240,
                 parentContentSizePx = 120
             ),
             0.001f
