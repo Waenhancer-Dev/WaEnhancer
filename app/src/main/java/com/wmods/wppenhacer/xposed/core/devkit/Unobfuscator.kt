@@ -2617,6 +2617,19 @@ object Unobfuscator {
                                 name = "ordinal"
                             }
                         }
+                        // WhatsApp 2.27.x: the engine id is read one call deeper:
+                        // needsModel() -> C2977OFd.A00(cfg) -> cfg.A04() (holds the
+                        // "unknown engine id" string) and the result's intValue() is
+                        // tested. Match that nested-string + Number.intValue shape too.
+                        match {
+                            addInvoke {
+                                addInvoke { usingEqStrings("PttTranscriptionConfig/unknown engine id ") }
+                            }
+                            addInvoke {
+                                declaredClass("java.lang.Number")
+                                name = "intValue"
+                            }
+                        }
                     }
                 }
             }.singleOrNull()?.getMethodInstance(classLoader)

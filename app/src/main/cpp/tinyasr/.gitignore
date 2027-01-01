@@ -1,0 +1,3 @@
+# Prebuilt TinyASR static libs are not committed (28 MB each).
+# Regenerate with tools/build-tinyasr.ps1 (needs Rust + the android targets).
+lib/*/libtinyasr.a

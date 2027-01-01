@@ -4,9 +4,11 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
+import android.util.Log
 import android.util.LruCache
 import android.widget.Toast
 import com.highcapable.yukihookapi.hook.param.HookParam
+import com.wmods.wppenhacer.BuildConfig
 import com.wmods.wppenhacer.R
 import com.wmods.wppenhacer.xposed.core.Feature
 import com.wmods.wppenhacer.xposed.core.components.FMessageWpp
@@ -60,10 +62,20 @@ class AudioTranscript(
             PROVIDER_ASSEMBLY_AI
         ) ?: PROVIDER_ASSEMBLY_AI
 
-        val apiKey = getApiKey(provider)
-
-        if (TextUtils.isEmpty(apiKey)) {
-            return
+        // The local (TinyASR) provider runs on-device and needs no API key.
+        if (provider != PROVIDER_LOCAL) {
+            val apiKey = getApiKey(provider)
+            if (TextUtils.isEmpty(apiKey)) {
+                return
+            }
+        } else {
+            // Tell the on-device engine which languages to download/load. Empty
+            // set → it falls back to the device's locales.
+            runCatching {
+                LocalTranscriber.setSelectedLanguages(
+                    xprefs.getStringSet(PREF_LOCAL_LANGUAGES, emptySet()) ?: emptySet()
+                )
+            }.onFailure { log(it) }
         }
 
         val transcribeMethod = Unobfuscator.loadTranscribeMethod(classLoader)
@@ -88,21 +100,28 @@ class AudioTranscript(
     }
 
     private fun skipModelDownload() {
-        val needsModel = Unobfuscator.loadTranscriptionNeedsModelMethod(classLoader)
-        val isEnabled = Unobfuscator.loadTranscriptionEnabledMethod(classLoader)
-        val isEligible = Unobfuscator.loadTranscriptionEligibleMethod(classLoader)
-
         PropsHook.integers[TRANSCRIPTION_ENGINE_PROP] = TRANSCRIPTION_ENGINE_UNITY
 
-        needsModel.hook {
-            before { result = false }
-        }
-        isEnabled.hook {
-            before { result = true }
-        }
-        isEligible.hook {
-            before { args[1] = true }
-        }
+        // Each resolver is independent: a signature that fails to match on a given
+        // WhatsApp build (e.g. needsModel on 2.27.1.5) must not stop the others from
+        // installing, otherwise the whole transcription gate stays closed.
+        runCatching {
+            Unobfuscator.loadTranscriptionNeedsModelMethod(classLoader).hook {
+                before { result = false }
+            }
+        }.onFailure { logDebug("skipModelDownload: needsModel resolver failed", it) }
+
+        runCatching {
+            Unobfuscator.loadTranscriptionEnabledMethod(classLoader).hook {
+                before { result = true }
+            }
+        }.onFailure { logDebug("skipModelDownload: isEnabled resolver failed", it) }
+
+        runCatching {
+            Unobfuscator.loadTranscriptionEligibleMethod(classLoader).hook {
+                before { args[1] = true }
+            }
+        }.onFailure { logDebug("skipModelDownload: isEligible resolver failed", it) }
     }
 
     private fun transcribeAutomatically() {
@@ -246,6 +265,9 @@ class AudioTranscript(
                     provider = provider,
                     transcriptionSegmentClass = transcriptionSegmentClass
                 )
+                if (BuildConfig.DEBUG) {
+                    Log.i(DBG, "transcript ${transcript.length} chars, segments=${segments.size}, onComplete=${onComplete.name}/${onComplete.parameterCount} cb=${callback.javaClass.name}")
+                }
 
                 mainHandler.post {
                     try {
@@ -257,11 +279,14 @@ class AudioTranscript(
                             segments,
                             TRANSCRIPTION_STATUS_SUCCESS
                         )
+                        if (BuildConfig.DEBUG) Log.i(DBG, "onComplete OK")
                     } catch (t: Throwable) {
+                        if (BuildConfig.DEBUG) Log.e(DBG, "onComplete failed", t)
                         logDebug(t)
                     }
                 }
             } catch (t: Throwable) {
+                if (BuildConfig.DEBUG) Log.e(DBG, "handleTranscriptionHook failed ($provider)", t)
                 logDebug("Transcription failed ($provider)", t)
                 Utils.showToast(getErrorMessage(t), Toast.LENGTH_LONG)
                 notifyFailure(onFailure, callback, fmessageObj)
@@ -340,6 +365,8 @@ class AudioTranscript(
     @Throws(Exception::class)
     private fun transcribeAudio(file: File, provider: String): JSONObject {
         return when (provider) {
+            PROVIDER_LOCAL -> LocalTranscriber.transcribe(file)
+                ?: throw IOException("Local transcription failed")
             PROVIDER_GROQ -> transcriptionGroqAI(file)
             else -> transcriptionAssemblyAI(file)
         }
@@ -387,7 +414,9 @@ class AudioTranscript(
     }
 
     private fun getWordTiming(wordObject: JSONObject, provider: String): WordTiming {
-        return if (provider == PROVIDER_GROQ) {
+        // GROQ and the local TinyASR provider report timings in seconds;
+        // AssemblyAI reports milliseconds.
+        return if (provider == PROVIDER_GROQ || provider == PROVIDER_LOCAL) {
             WordTiming(
                 startMs = (wordObject.getDouble(JSON_START) * MILLISECONDS_IN_SECOND).toInt(),
                 endMs = (wordObject.getDouble(JSON_END) * MILLISECONDS_IN_SECOND).toInt()
@@ -539,14 +568,17 @@ class AudioTranscript(
     )
 
     private companion object {
+        private const val DBG = "AudioTranscriptDbg"
         private const val PREF_AUDIO_TRANSCRIPTION = "audio_transcription"
         private const val PREF_AUTO_TRANSCRIPTION = "auto_transcription"
         private const val PREF_TRANSCRIPTION_PROVIDER = "transcription_provider"
+        private const val PREF_LOCAL_LANGUAGES = "transcription_local_languages"
         private const val PREF_GROQ_API_KEY = "groq_api_key"
         private const val PREF_ASSEMBLY_AI_KEY = "assemblyai_key"
 
         private const val PROVIDER_GROQ = "groq"
         private const val PROVIDER_ASSEMBLY_AI = "assemblyai"
+        private const val PROVIDER_LOCAL = "local"
 
         private const val TRANSCRIPTION_ENGINE_PROP = 7027
         private const val TRANSCRIPTION_ENGINE_UNITY = 1

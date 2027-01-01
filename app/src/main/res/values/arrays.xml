@@ -192,10 +192,12 @@
         <item>@string/voice_note</item>
     </string-array>
     <string-array name="transcription_provider_entries">
+        <item>Local (TinyASR, on-device)</item>
         <item>AssemblyAI</item>
         <item>Groq AI (Whisper v3 Turbo)</item>
     </string-array>
     <string-array name="transcription_provider_values">
+        <item>local</item>
         <item>assemblyai</item>
         <item>groq</item>
     </string-array>

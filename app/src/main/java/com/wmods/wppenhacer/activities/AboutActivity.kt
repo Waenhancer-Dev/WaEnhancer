@@ -32,6 +32,14 @@ class AboutActivity : BaseActivity() {
         arrayOf("Strange-IPmart", "https://github.com/Strange-IPmart")
     )
 
+    // Open-source components bundled for on-device voice transcription.
+    // Apache-2.0 / MIT require retaining attribution; shown here with links
+    // to the upstream sources.
+    private val acknowledgements = arrayOf(
+        arrayOf("TinyASR (Apache-2.0)", "https://github.com/dkaraush/tinyasr"),
+        arrayOf("Silero VAD (MIT)", "https://github.com/snakers4/silero-vad")
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val binding = ActivityAboutBinding.inflate(layoutInflater)
@@ -56,6 +64,23 @@ class AboutActivity : BaseActivity() {
                     iconPadding = resources.getDimensionPixelSize(R.dimen.spacing_small)
                     layoutParams = params
                     setOnClickListener { openUrl(contributor[1]) }
+                }
+            binding.contributorsContainer.addView(button)
+        }
+
+        acknowledgements.forEach { ack ->
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = contributorTopMargin }
+            val button =
+                MaterialButton(ContextThemeWrapper(this, R.style.ModernButton_Outlined)).apply {
+                    text = ack[0]
+                    setIconResource(R.drawable.ic_github)
+                    iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                    iconPadding = resources.getDimensionPixelSize(R.dimen.spacing_small)
+                    layoutParams = params
+                    setOnClickListener { openUrl(ack[1]) }
                 }
             binding.contributorsContainer.addView(button)
         }
