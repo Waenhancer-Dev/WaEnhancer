@@ -69,4 +69,45 @@ class EmojiBitmapBoundsTest {
         assertTrue(target.width < 100f)
         assertEquals(target.width, target.height, 0.01f)
     }
+
+    @Test
+    fun computesDynamicAndFallbackOversizedContainerInsetFraction() {
+        // 2x oversized Lottie view centered over a single-emoji bubble -> 0.25 inset per side
+        assertEquals(
+            0.25f,
+            EmojiBitmapBounds.computeOversizedContainerInsetFraction(
+                viewSizePx = 240,
+                parentContentSizePx = 120
+            ),
+            0.001f
+        )
+
+        // Moderate 1.5x container -> ~0.167 inset per side
+        assertEquals(
+            1f / 6f,
+            EmojiBitmapBounds.computeOversizedContainerInsetFraction(
+                viewSizePx = 180,
+                parentContentSizePx = 120
+            ),
+            0.001f
+        )
+
+        // Unknown / non-oversized parent falls back to default 0.25f
+        assertEquals(
+            EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION,
+            EmojiBitmapBounds.computeOversizedContainerInsetFraction(
+                viewSizePx = 240,
+                parentContentSizePx = 0
+            ),
+            0.001f
+        )
+        assertEquals(
+            EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION,
+            EmojiBitmapBounds.computeOversizedContainerInsetFraction(
+                viewSizePx = 120,
+                parentContentSizePx = 240
+            ),
+            0.001f
+        )
+    }
 }

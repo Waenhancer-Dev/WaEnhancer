@@ -7,6 +7,20 @@ object EmojiBitmapBounds {
     const val DEFAULT_ALPHA_THRESHOLD = 8
     const val DEFAULT_CONTENT_FILL_RATIO = 0.965f
     const val MIN_REFERENCE_BOX_RATIO = 0.72f
+    const val DEFAULT_LOTTIE_INSET_FRACTION = 0.25f
+
+    fun computeOversizedContainerInsetFraction(
+        viewSizePx: Int,
+        parentContentSizePx: Int,
+        defaultInsetFraction: Float = DEFAULT_LOTTIE_INSET_FRACTION
+    ): Float {
+        if (viewSizePx <= 0 || parentContentSizePx <= 0 || viewSizePx <= parentContentSizePx) {
+            return defaultInsetFraction
+        }
+        val targetRatio = (parentContentSizePx.toFloat() / viewSizePx.toFloat())
+            .coerceIn(0.4f, 0.8f)
+        return ((1f - targetRatio) / 2f).coerceIn(0.10f, 0.30f)
+    }
 
     data class PixelBounds(
         val left: Int,

@@ -72,7 +72,20 @@ object EmojiSequenceExtractor {
         emojiId: Long
     ): String? {
         val limit = rawLimit.coerceIn(0, text.length)
-        if (startOffset < 0 || startOffset >= limit) return null
+        if (startOffset < 0 || limit <= 0) return null
+
+        // Some callers (e.g., ConversationRowSingleEmoji) advance the sequence cursor to the
+        // end while computing emojiId before calling EmojiLoader.A06/A07. If the whole text
+        // is a single pure emoji, fall back to reading from index 0.
+        val effectiveStart = if (startOffset >= limit) {
+            if (limit <= 24 && isPureEmojiSequence(text.subSequence(0, limit).toString())) {
+                0
+            } else {
+                return null
+            }
+        } else {
+            startOffset
+        }
 
         if (emojiId != -1L) {
             val expectedNonFe0fCount = (emojiId and 0xFL).toInt()
@@ -80,8 +93,8 @@ object EmojiSequenceExtractor {
 
             var count = 0
             var offset = 0
-            while (count < expectedNonFe0fCount && startOffset + offset < limit) {
-                val cp = Character.codePointAt(text, startOffset + offset)
+            while (count < expectedNonFe0fCount && effectiveStart + offset < limit) {
+                val cp = Character.codePointAt(text, effectiveStart + offset)
                 offset += Character.charCount(cp)
                 if (cp != 0xFE0F) {
                     count++
@@ -89,17 +102,17 @@ object EmojiSequenceExtractor {
             }
             if (count < expectedNonFe0fCount) return null
 
-            if (startOffset + offset < limit &&
-                Character.codePointAt(text, startOffset + offset) == 0xFE0F
+            if (effectiveStart + offset < limit &&
+                Character.codePointAt(text, effectiveStart + offset) == 0xFE0F
             ) {
                 offset += Character.charCount(0xFE0F)
             }
-            return text.subSequence(startOffset, startOffset + offset).toString()
+            return text.subSequence(effectiveStart, effectiveStart + offset).toString()
         }
 
-        val remainingLength = limit - startOffset
+        val remainingLength = limit - effectiveStart
         if (remainingLength > 24) return null
-        val candidate = text.subSequence(startOffset, limit).toString()
+        val candidate = text.subSequence(effectiveStart, limit).toString()
         return candidate.takeIf(::isPureEmojiSequence)
     }
 
@@ -120,6 +133,11 @@ object EmojiSequenceExtractor {
         if (name.isNullOrBlank()) return false
         return name.contains("emoji", ignoreCase = true) ||
             name.contains("reaction", ignoreCase = true)
+    }
+
+    fun isLottieClassName(name: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        return name.contains("lottie", ignoreCase = true)
     }
 
     fun isStockEmojiBitmapSize(

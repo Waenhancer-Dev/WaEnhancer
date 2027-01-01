@@ -112,4 +112,18 @@ class EmojiSequenceExtractorTest {
         assertNull(EmojiSequenceExtractor.extractEmojiFromLabel("Budi Santoso"))
         assertNull(EmojiSequenceExtractor.extractEmojiFromLabel(""))
     }
+
+    @Test
+    fun extractsConsumedSingleEmojiCharSequenceAndDetectsLottieNames() {
+        val consumedSingle = FakeCharSequenceEmoji(offset = 2, limit = 2, text = "🤔")
+        assertEquals("🤔", EmojiSequenceExtractor.extractEmojiText(consumedSingle, 1L))
+
+        val consumedSentence = FakeCharSequenceEmoji(offset = 10, limit = 10, text = "Halo 🤔 ok!")
+        assertNull(EmojiSequenceExtractor.extractEmojiText(consumedSentence, 1L))
+
+        assertTrue(EmojiSequenceExtractor.isLottieClassName("com.airbnb.lottie.LottieAnimationView"))
+        assertTrue(EmojiSequenceExtractor.isLottieClassName("com.airbnb.lottie.LottieDrawable"))
+        assertFalse(EmojiSequenceExtractor.isLottieClassName("com.whatsapp.WaImageView"))
+        assertFalse(EmojiSequenceExtractor.isLottieClassName(null))
+    }
 }

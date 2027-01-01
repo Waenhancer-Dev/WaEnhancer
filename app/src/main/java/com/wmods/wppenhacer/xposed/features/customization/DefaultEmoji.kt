@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
@@ -15,6 +16,7 @@ import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.yukihookapi.extension.kavaref.hook
 import com.highcapable.yukihookapi.extension.kavaref.hookAll
 import com.highcapable.yukihookapi.hook.param.HookParam
+import com.wmods.wppenhacer.utils.EmojiBitmapBounds
 import com.wmods.wppenhacer.utils.EmojiFontConfig
 import com.wmods.wppenhacer.utils.EmojiSequenceExtractor
 import com.wmods.wppenhacer.xposed.core.Feature
@@ -173,15 +175,28 @@ class DefaultEmoji(
 
                     val imageView = args.firstOrNull { it is ImageView } as? ImageView
                         ?: return@after
-                    if (imageView.drawable is IosEmojiBitmapDrawable) return@after
+                    val existingDrawable = imageView.drawable
+                    if (existingDrawable is IosEmojiInsetDrawable) return@after
+                    if (existingDrawable is IosEmojiBitmapDrawable) {
+                        if (isLottieEmojiTarget(imageView, null)) {
+                            imageView.setImageDrawable(
+                                EmojiBitmapRenderer.wrapWithInset(
+                                    existingDrawable,
+                                    resolveLottieInsetFraction(imageView)
+                                )
+                            )
+                        }
+                        return@after
+                    }
 
                     val emojiText = extractEmojiFromArgs(args, instanceOrNull, -1L)
                         ?: return@after
 
-                    val replacement = EmojiBitmapRenderer.createDrawable(
-                        resources = imageView.resources,
+                    val replacement = createDrawableForImageView(
+                        imageView = imageView,
+                        originalDrawable = existingDrawable,
                         emojiText = emojiText,
-                        typeface = customTypeface
+                        customTypeface = customTypeface
                     ) ?: return@after
                     imageView.setImageDrawable(replacement)
                 }
@@ -197,21 +212,32 @@ class DefaultEmoji(
             }.hook {
                 before {
                     val drawable = args.getOrNull(0) as? Drawable ?: return@before
-                    if (drawable is IosEmojiBitmapDrawable) return@before
+                    if (drawable is IosEmojiInsetDrawable) return@before
+
+                    val imageView = instanceOrNull as? ImageView ?: return@before
+                    if (drawable is IosEmojiBitmapDrawable) {
+                        if (isLottieEmojiTarget(imageView, null)) {
+                            args[0] = EmojiBitmapRenderer.wrapWithInset(
+                                drawable,
+                                resolveLottieInsetFraction(imageView)
+                            )
+                        }
+                        return@before
+                    }
 
                     val customTypeface = resolveActiveTypeface()
                     if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
 
-                    val imageView = instanceOrNull as? ImageView ?: return@before
                     val inEmojiContext = isInsideEmojiOrReactionContext(imageView)
                     val emojiText = extractEmojiContentDescription(imageView, inEmojiContext)
                         ?: return@before
                     if (!isStockEmojiDrawableCandidate(drawable, inEmojiContext)) return@before
 
-                    val replacement = EmojiBitmapRenderer.createDrawable(
-                        resources = imageView.resources,
+                    val replacement = createDrawableForImageView(
+                        imageView = imageView,
+                        originalDrawable = drawable,
                         emojiText = emojiText,
-                        typeface = customTypeface
+                        customTypeface = customTypeface
                     ) ?: return@before
                     args[0] = replacement
                 }
@@ -232,7 +258,18 @@ class DefaultEmoji(
                     val view = instanceOrNull as? View ?: return@after
                     val imageView = resolveTargetEmojiImageView(view) ?: return@after
                     val currentDrawable = imageView.drawable ?: return@after
-                    if (currentDrawable is IosEmojiBitmapDrawable) return@after
+                    if (currentDrawable is IosEmojiInsetDrawable) return@after
+                    if (currentDrawable is IosEmojiBitmapDrawable) {
+                        if (isLottieEmojiTarget(imageView, null)) {
+                            imageView.setImageDrawable(
+                                EmojiBitmapRenderer.wrapWithInset(
+                                    currentDrawable,
+                                    resolveLottieInsetFraction(imageView)
+                                )
+                            )
+                        }
+                        return@after
+                    }
 
                     val inEmojiContext = isInsideEmojiOrReactionContext(imageView)
                     val rawDesc = args.getOrNull(0)?.toString()
@@ -240,10 +277,11 @@ class DefaultEmoji(
                         ?: return@after
                     if (!isStockEmojiDrawableCandidate(currentDrawable, inEmojiContext)) return@after
 
-                    val replacement = EmojiBitmapRenderer.createDrawable(
-                        resources = imageView.resources,
+                    val replacement = createDrawableForImageView(
+                        imageView = imageView,
+                        originalDrawable = currentDrawable,
                         emojiText = emojiText,
-                        typeface = customTypeface
+                        customTypeface = customTypeface
                     ) ?: return@after
                     imageView.setImageDrawable(replacement)
                 }
@@ -251,6 +289,82 @@ class DefaultEmoji(
         }.onFailure {
             logDebug("hook View.setContentDescription failed: ${it.message}")
         }
+    }
+
+    private fun createDrawableForImageView(
+        imageView: ImageView,
+        originalDrawable: Drawable?,
+        emojiText: String,
+        customTypeface: Typeface?
+    ): Drawable? {
+        return if (isLottieEmojiTarget(imageView, originalDrawable)) {
+            EmojiBitmapRenderer.createInsetDrawable(
+                resources = imageView.resources,
+                emojiText = emojiText,
+                typeface = customTypeface,
+                insetFraction = resolveLottieInsetFraction(imageView)
+            )
+        } else {
+            EmojiBitmapRenderer.createDrawable(
+                resources = imageView.resources,
+                emojiText = emojiText,
+                typeface = customTypeface
+            )
+        }
+    }
+
+    private fun isLottieEmojiTarget(
+        imageView: ImageView,
+        originalDrawable: Drawable?
+    ): Boolean {
+        if (hasLottieClassInHierarchy(imageView.javaClass)) return true
+        if (originalDrawable != null) {
+            if (hasLottieClassInHierarchy(originalDrawable.javaClass)) return true
+            if (originalDrawable is Animatable && !EmojiBitmapRenderer.isIosEmojiDrawable(originalDrawable)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hasLottieClassInHierarchy(startClass: Class<*>?): Boolean {
+        var current: Class<*>? = startClass
+        while (current != null && current != Any::class.java) {
+            if (EmojiSequenceExtractor.isLottieClassName(current.name)) return true
+            current = current.superclass
+        }
+        return false
+    }
+
+    private fun resolveLottieInsetFraction(imageView: ImageView): Float {
+        val viewWidth = imageView.layoutParams?.width?.takeIf { it > 0 } ?: imageView.width
+        val viewHeight = imageView.layoutParams?.height?.takeIf { it > 0 } ?: imageView.height
+        val viewSize = maxOf(viewWidth, viewHeight)
+
+        val parentView = imageView.parent as? View
+        val parentWidth = parentView?.layoutParams?.width?.takeIf { it > 0 } ?: parentView?.width ?: 0
+        val parentHeight = parentView?.layoutParams?.height?.takeIf { it > 0 } ?: parentView?.height ?: 0
+        val parentContentWidth = if (parentView != null && parentWidth > 0) {
+            (parentWidth - parentView.paddingLeft - parentView.paddingRight).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val parentContentHeight = if (parentView != null && parentHeight > 0) {
+            (parentHeight - parentView.paddingTop - parentView.paddingBottom).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val parentContentSize = when {
+            parentContentWidth > 0 && parentContentHeight > 0 -> minOf(parentContentWidth, parentContentHeight)
+            parentContentWidth > 0 -> parentContentWidth
+            parentContentHeight > 0 -> parentContentHeight
+            else -> 0
+        }
+
+        return EmojiBitmapBounds.computeOversizedContainerInsetFraction(
+            viewSizePx = viewSize,
+            parentContentSizePx = parentContentSize
+        )
     }
 
     private fun resolveTargetEmojiImageView(view: View): ImageView? {
@@ -456,7 +570,7 @@ class DefaultEmoji(
         if (!EmojiFontConfig.isEmojiText(emojiText)) return
 
         val drawable = getEmojiDrawable(span)
-        if (drawable is IosEmojiBitmapDrawable) {
+        if (EmojiBitmapRenderer.isIosEmojiDrawable(drawable)) {
             // EmojiLoader already supplied our tightly-cropped bitmap drawable; keep
             // WhatsApp's native span width and metrics so adjacent emoji gaps match stock.
             return
@@ -489,7 +603,7 @@ class DefaultEmoji(
         if (!EmojiFontConfig.isEmojiText(emojiText)) return
 
         val drawable = getEmojiDrawable(span)
-        if (drawable is IosEmojiBitmapDrawable) {
+        if (EmojiBitmapRenderer.isIosEmojiDrawable(drawable)) {
             // Let WhatsApp's native EmojiSpan.draw render our IosEmojiBitmapDrawable
             // using stock bounds, baseline, and spacing.
             return

@@ -8,6 +8,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
 import android.util.LruCache
 import com.wmods.wppenhacer.utils.EmojiBitmapBounds
 import kotlin.math.max
@@ -18,6 +20,11 @@ class IosEmojiBitmapDrawable(
     bitmap: Bitmap
 ) : BitmapDrawable(resources, bitmap)
 
+class IosEmojiInsetDrawable(
+    drawable: Drawable,
+    insetFraction: Float
+) : InsetDrawable(drawable, insetFraction)
+
 object EmojiBitmapRenderer {
 
     private const val CACHE_MAX_BYTES = 20 * 1024 * 1024
@@ -26,6 +33,29 @@ object EmojiBitmapRenderer {
     private const val MAX_RENDER_PX = 192
     private const val SCRATCH_PADDING_SCALE = 1.25f
     private const val SCRATCH_TEXT_SIZE_RATIO = 0.68f
+    const val LOTTIE_EMOJI_INSET_FRACTION = EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION
+
+    fun isIosEmojiDrawable(drawable: Drawable?): Boolean {
+        return drawable is IosEmojiBitmapDrawable || drawable is IosEmojiInsetDrawable
+    }
+
+    fun wrapWithInset(
+        drawable: Drawable,
+        insetFraction: Float = LOTTIE_EMOJI_INSET_FRACTION
+    ): Drawable {
+        if (drawable is IosEmojiInsetDrawable) return drawable
+        return IosEmojiInsetDrawable(drawable, insetFraction)
+    }
+
+    fun createInsetDrawable(
+        resources: Resources,
+        emojiText: String,
+        typeface: Typeface?,
+        insetFraction: Float = LOTTIE_EMOJI_INSET_FRACTION
+    ): Drawable? {
+        val base = createDrawable(resources, emojiText, typeface) ?: return null
+        return IosEmojiInsetDrawable(base, insetFraction)
+    }
 
     @Volatile
     private var activeTypefaceIdentity: Int = 0
