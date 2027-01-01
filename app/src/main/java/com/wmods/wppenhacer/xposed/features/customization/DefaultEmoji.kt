@@ -1,5 +1,6 @@
 package com.wmods.wppenhacer.xposed.features.customization
 
+import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.graphics.Canvas
@@ -87,6 +88,7 @@ class DefaultEmoji(
 
         hookEmojiLoaderDrawables()
         hookEmojiImageViews()
+        hookStatusQuickReactions()
         hookEmojiSearchAndReactionImageViews()
     }
 
@@ -106,7 +108,8 @@ class DefaultEmoji(
                     if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
 
                     val resources = args.firstOrNull { it is Resources } as? Resources
-                        ?: return@before
+                        ?: (args.firstOrNull { it is Context } as? Context)?.resources
+                        ?: Utils.application.resources
                     val emojiId = args.lastOrNull { it is Long } as? Long ?: -1L
                     val receiver = instanceOrNull
 
@@ -130,13 +133,60 @@ class DefaultEmoji(
     ): String? {
         for (arg in args) {
             if (arg == null || arg === receiver) continue
-            if (arg is Resources || arg is Number || arg is Boolean || arg is Char || arg is CharSequence) {
-                continue
+            when (arg) {
+                is Resources, is Context, is Number, is Boolean, is Char -> continue
+                is IntArray -> {
+                    val text = EmojiSequenceExtractor.codePointsToString(arg)
+                    if (text != null && EmojiFontConfig.isEmojiText(text)) return text
+                }
+
+                is CharSequence -> {
+                    val trimmed = arg.toString().trim()
+                    if (trimmed.length in 1..24 && EmojiSequenceExtractor.isPureEmojiSequence(trimmed)) {
+                        return trimmed
+                    }
+                }
+
+                else -> {
+                    val extracted = EmojiSequenceExtractor.extractEmojiText(arg, emojiId)
+                    if (extracted != null) return extracted
+                }
             }
-            val extracted = EmojiSequenceExtractor.extractEmojiText(arg, emojiId)
-            if (extracted != null) return extracted
         }
         return null
+    }
+
+    private fun hookStatusQuickReactions() {
+        val methods = runCatching {
+            Unobfuscator.loadStatusQuickReactionMethods(classLoader)
+        }.onFailure {
+            logDebug("loadStatusQuickReactionMethods failed: ${it.message}")
+        }.getOrDefault(emptyArray())
+
+        logDebug("DefaultEmoji: hooking ${methods.size} status quick reaction methods")
+
+        methods.forEach { method ->
+            method.hook {
+                after {
+                    val customTypeface = resolveActiveTypeface()
+                    if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@after
+
+                    val imageView = args.firstOrNull { it is ImageView } as? ImageView
+                        ?: return@after
+                    if (imageView.drawable is IosEmojiBitmapDrawable) return@after
+
+                    val emojiText = extractEmojiFromArgs(args, instanceOrNull, -1L)
+                        ?: return@after
+
+                    val replacement = EmojiBitmapRenderer.createDrawable(
+                        resources = imageView.resources,
+                        emojiText = emojiText,
+                        typeface = customTypeface
+                    ) ?: return@after
+                    imageView.setImageDrawable(replacement)
+                }
+            }
+        }
     }
 
     private fun hookEmojiSearchAndReactionImageViews() {
@@ -153,8 +203,10 @@ class DefaultEmoji(
                     if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@before
 
                     val imageView = instanceOrNull as? ImageView ?: return@before
-                    val emojiText = extractEmojiContentDescription(imageView) ?: return@before
-                    if (!isStockEmojiDrawableCandidate(drawable, imageView)) return@before
+                    val inEmojiContext = isInsideEmojiOrReactionContext(imageView)
+                    val emojiText = extractEmojiContentDescription(imageView, inEmojiContext)
+                        ?: return@before
+                    if (!isStockEmojiDrawableCandidate(drawable, inEmojiContext)) return@before
 
                     val replacement = EmojiBitmapRenderer.createDrawable(
                         resources = imageView.resources,
@@ -174,17 +226,19 @@ class DefaultEmoji(
                 parameters(CharSequence::class.java)
             }.hook {
                 after {
-                    val imageView = instanceOrNull as? ImageView ?: return@after
-                    val currentDrawable = imageView.drawable ?: return@after
-                    if (currentDrawable is IosEmojiBitmapDrawable) return@after
-
                     val customTypeface = resolveActiveTypeface()
                     if (customTypeface == null && !emojiConfig.fallbackToSystemEmoji) return@after
 
-                    val emojiText = args.getOrNull(0)?.toString()?.trim()
-                        ?.takeIf { it.length in 1..24 && EmojiSequenceExtractor.isPureEmojiSequence(it) }
+                    val view = instanceOrNull as? View ?: return@after
+                    val imageView = resolveTargetEmojiImageView(view) ?: return@after
+                    val currentDrawable = imageView.drawable ?: return@after
+                    if (currentDrawable is IosEmojiBitmapDrawable) return@after
+
+                    val inEmojiContext = isInsideEmojiOrReactionContext(imageView)
+                    val rawDesc = args.getOrNull(0)?.toString()
+                    val emojiText = extractEmojiFromDescription(rawDesc, inEmojiContext)
                         ?: return@after
-                    if (!isStockEmojiDrawableCandidate(currentDrawable, imageView)) return@after
+                    if (!isStockEmojiDrawableCandidate(currentDrawable, inEmojiContext)) return@after
 
                     val replacement = EmojiBitmapRenderer.createDrawable(
                         resources = imageView.resources,
@@ -199,22 +253,64 @@ class DefaultEmoji(
         }
     }
 
-    private fun extractEmojiContentDescription(imageView: ImageView): String? {
-        val desc = imageView.contentDescription?.toString()?.trim() ?: return null
-        if (desc.isEmpty() || desc.length > 24) return null
-        return desc.takeIf { EmojiSequenceExtractor.isPureEmojiSequence(it) }
+    private fun resolveTargetEmojiImageView(view: View): ImageView? {
+        if (view is ImageView) return view
+        if (view is android.view.ViewGroup &&
+            EmojiSequenceExtractor.isEmojiOrReactionContextName(view.javaClass.name) &&
+            view.childCount == 1
+        ) {
+            return view.getChildAt(0) as? ImageView
+        }
+        return null
     }
 
-    private fun isStockEmojiDrawableCandidate(drawable: Drawable, view: View): Boolean {
+    private fun extractEmojiContentDescription(
+        imageView: ImageView,
+        inEmojiContext: Boolean
+    ): String? {
+        extractEmojiFromDescription(imageView.contentDescription?.toString(), inEmojiContext)
+            ?.let { return it }
+        if (inEmojiContext) {
+            val parentView = imageView.parent as? View
+            extractEmojiFromDescription(parentView?.contentDescription?.toString(), true)
+                ?.let { return it }
+        }
+        return null
+    }
+
+    private fun extractEmojiFromDescription(
+        rawDesc: String?,
+        inEmojiContext: Boolean
+    ): String? {
+        val desc = rawDesc?.trim() ?: return null
+        if (desc.isEmpty()) return null
+        if (desc.length <= 24 && EmojiSequenceExtractor.isPureEmojiSequence(desc)) {
+            return desc
+        }
+        if (inEmojiContext) {
+            return EmojiSequenceExtractor.extractEmojiFromLabel(desc)
+        }
+        return null
+    }
+
+    private fun isStockEmojiDrawableCandidate(
+        drawable: Drawable,
+        inEmojiContext: Boolean
+    ): Boolean {
         if (drawable is BitmapDrawable) {
             val bitmap = drawable.bitmap ?: return false
-            if (!EmojiSequenceExtractor.isStockEmojiBitmapSize(bitmap.width, bitmap.height)) {
+            if (!EmojiSequenceExtractor.isStockEmojiBitmapSize(
+                    width = bitmap.width,
+                    height = bitmap.height,
+                    allowLargeEmoji = inEmojiContext
+                )
+            ) {
                 return false
             }
-        } else if (!isInsideEmojiOrReactionContext(view)) {
+        } else if (!inEmojiContext) {
             return false
         }
-        return isInsideEmojiOrReactionContext(view) || drawable.javaClass == BitmapDrawable::class.java
+        return inEmojiContext || drawable.javaClass == BitmapDrawable::class.java
     }
 
     private fun isInsideEmojiOrReactionContext(view: View): Boolean {

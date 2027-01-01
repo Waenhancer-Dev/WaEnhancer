@@ -122,10 +122,65 @@ object EmojiSequenceExtractor {
             name.contains("reaction", ignoreCase = true)
     }
 
-    fun isStockEmojiBitmapSize(width: Int, height: Int): Boolean {
-        if (width !in 16..192 || height !in 16..192) return false
+    fun isStockEmojiBitmapSize(
+        width: Int,
+        height: Int,
+        allowLargeEmoji: Boolean = false
+    ): Boolean {
+        val maxDim = if (allowLargeEmoji) 512 else 192
+        if (width !in 16..maxDim || height !in 16..maxDim) return false
         val diff = kotlin.math.abs(width - height)
         return diff <= maxOf(4, maxOf(width, height) / 8)
+    }
+
+    fun extractEmojiFromLabel(label: String?): String? {
+        val trimmed = label?.trim() ?: return null
+        if (trimmed.isEmpty()) return null
+        if (trimmed.length <= 24 && isPureEmojiSequence(trimmed)) return trimmed
+
+        var index = 0
+        while (index < trimmed.length) {
+            val cp = trimmed.codePointAt(index)
+            val charLen = Character.charCount(cp)
+            val single = trimmed.substring(index, index + charLen)
+            val isKeycapStart = (cp == '#'.code || cp == '*'.code || cp in '0'.code..'9'.code) &&
+                index + charLen < trimmed.length &&
+                (trimmed[index + charLen] == '\uFE0F' || trimmed[index + charLen] == '\u20E3')
+
+            if (EmojiFontConfig.isEmojiText(single) || isKeycapStart) {
+                var end = index + charLen
+                while (end < trimmed.length) {
+                    val nextCp = trimmed.codePointAt(end)
+                    val nextLen = Character.charCount(nextCp)
+                    when {
+                        nextCp == 0xFE0F || nextCp == 0x20E3 ||
+                            nextCp in 0x1F3FB..0x1F3FF ||
+                            nextCp in 0xE0020..0xE007F -> {
+                            end += nextLen
+                        }
+
+                        nextCp == 0x200D -> {
+                            end += nextLen
+                            if (end < trimmed.length) {
+                                val joinedCp = trimmed.codePointAt(end)
+                                end += Character.charCount(joinedCp)
+                            }
+                        }
+
+                        cp in 0x1F1E6..0x1F1FF && nextCp in 0x1F1E6..0x1F1FF &&
+                            end == index + charLen -> {
+                            end += nextLen
+                        }
+
+                        else -> break
+                    }
+                }
+                val cluster = trimmed.substring(index, end)
+                if (EmojiFontConfig.isEmojiText(cluster)) return cluster
+            }
+            index += charLen
+        }
+        return null
     }
 
     private fun resolveAccessor(clazz: Class<*>): SequenceAccessor {

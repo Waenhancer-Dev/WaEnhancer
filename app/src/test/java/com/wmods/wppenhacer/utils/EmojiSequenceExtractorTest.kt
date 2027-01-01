@@ -92,9 +92,24 @@ class EmojiSequenceExtractorTest {
         assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(72, 72))
         assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(128, 128))
         assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(64, 62))
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(256, 256, allowLargeEmoji = true))
+        assertTrue(EmojiSequenceExtractor.isStockEmojiBitmapSize(512, 512, allowLargeEmoji = true))
 
         assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(8, 8))
         assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(512, 512))
         assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(160, 48))
+        assertFalse(EmojiSequenceExtractor.isStockEmojiBitmapSize(600, 600, allowLargeEmoji = true))
+    }
+
+    @Test
+    fun extractsEmojiFromLocalizedReactionLabels() {
+        assertEquals("😂", EmojiSequenceExtractor.extractEmojiFromLabel("😂"))
+        assertEquals("😍", EmojiSequenceExtractor.extractEmojiFromLabel("Balas dengan 😍"))
+        assertEquals("🙏🏽", EmojiSequenceExtractor.extractEmojiFromLabel("React with 🙏🏽"))
+        assertEquals("🇮🇩", EmojiSequenceExtractor.extractEmojiFromLabel("Bendera 🇮🇩"))
+        assertEquals("👁️‍🗨️", EmojiSequenceExtractor.extractEmojiFromLabel("Icon 👁️‍🗨️ here"))
+        assertEquals("1️⃣", EmojiSequenceExtractor.extractEmojiFromLabel("Number 1️⃣"))
+        assertNull(EmojiSequenceExtractor.extractEmojiFromLabel("Budi Santoso"))
+        assertNull(EmojiSequenceExtractor.extractEmojiFromLabel(""))
     }
 }

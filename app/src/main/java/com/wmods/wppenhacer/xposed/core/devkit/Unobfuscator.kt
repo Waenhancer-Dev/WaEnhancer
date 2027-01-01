@@ -4381,7 +4381,31 @@ object Unobfuscator {
                 }
             }.forEach(candidateClasses::add)
 
-            // 4. Expand one hop to classes that hold any candidate archive helper in a field
+            // 4. Discover EmojiLoader directly from EmojiImageViewLoader / EmojiDrawableHandler fields
+            listOf(".EmojiImageViewLoader", ".EmojiDrawableHandler").forEach { suffix ->
+                bridge.findClass {
+                    matcher {
+                        className(suffix, StringMatchType.EndsWith)
+                    }
+                }.forEach { loaderHolder ->
+                    candidateClasses.add(loaderHolder)
+                    loaderHolder.fields.forEach { field ->
+                        val typeName = field.typeName
+                        if (!typeName.startsWith("android.") &&
+                            !typeName.startsWith("androidx.") &&
+                            !typeName.startsWith("java.") &&
+                            !typeName.startsWith("kotlin.") &&
+                            !typeName.startsWith("kotlinx.")
+                        ) {
+                            bridge.findClass {
+                                matcher { className(typeName) }
+                            }.forEach(candidateClasses::add)
+                        }
+                    }
+                }
+            }
+
+            // 5. Expand one hop to classes that hold any candidate archive helper in a field
             val extraHolders = linkedSetOf<ClassData>()
             for (candidate in candidateClasses) {
                 if (candidate.name.startsWith("android.") || candidate.name.startsWith("java.")) continue
@@ -4399,22 +4423,61 @@ object Unobfuscator {
 
             val methods = linkedSetOf<Method>()
             val resourcesName = Resources::class.java.name
+            val contextName = Context::class.java.name
             val bitmapDrawableName = BitmapDrawable::class.java.name
             val drawableName = Drawable::class.java.name
             val longName = Long::class.javaPrimitiveType!!.name
+            val intArrayNames = setOf("int[]", IntArray::class.java.name)
 
             for (clazz in candidateClasses) {
                 clazz.methods.filter { methodData ->
                     methodData.isMethod &&
                         (methodData.returnTypeName == bitmapDrawableName ||
                             methodData.returnTypeName == drawableName) &&
-                        methodData.paramTypes.size in 3..6 &&
-                        methodData.paramTypes.any { it.name == resourcesName } &&
-                        methodData.paramTypes.any { it.name == longName }
+                        methodData.paramTypes.size in 1..6 &&
+                        (methodData.paramTypes.any {
+                            it.name == resourcesName || it.name == contextName ||
+                                it.name == longName || it.name in intArrayNames
+                        })
                 }.forEach { methodData ->
                     runCatching { methodData.getMethodInstance(classLoader) }
                         .getOrNull()
                         ?.let(methods::add)
+                }
+            }
+
+            methods.toTypedArray()
+        }
+    }
+
+    fun loadStatusQuickReactionMethods(classLoader: ClassLoader): Array<Method> {
+        return UnobfuscatorCache.getInstance().getMethods(classLoader) {
+            val methods = linkedSetOf<Method>()
+            val intArrayNames = setOf("int[]", IntArray::class.java.name)
+            val imageViewName = "android.widget.ImageView"
+
+            listOf(
+                "MessageReply",
+                "QuickReaction",
+                "StatusReply"
+            ).forEach { keyword ->
+                bridge.findClass {
+                    matcher {
+                        className(keyword, StringMatchType.Contains)
+                    }
+                }.forEach { clazz ->
+                    clazz.methods.filter { methodData ->
+                        methodData.isMethod &&
+                            methodData.paramTypes.size in 2..6 &&
+                            methodData.paramTypes.any { it.name in intArrayNames } &&
+                            methodData.paramTypes.any {
+                                it.name == imageViewName || it.name.endsWith("ImageView")
+                            }
+                    }.forEach { methodData ->
+                        runCatching { methodData.getMethodInstance(classLoader) }
+                            .getOrNull()
+                            ?.let(methods::add)
+                    }
                 }
             }
 
