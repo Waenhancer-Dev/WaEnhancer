@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.InsetDrawable
 import android.util.LruCache
 import com.wmods.wppenhacer.utils.EmojiBitmapBounds
 import kotlin.math.max
@@ -17,13 +16,10 @@ import kotlin.math.roundToInt
 
 class IosEmojiBitmapDrawable(
     resources: Resources,
-    bitmap: Bitmap
+    bitmap: Bitmap,
+    val emojiText: String = "",
+    val insetFraction: Float = 0f
 ) : BitmapDrawable(resources, bitmap)
-
-class IosEmojiInsetDrawable(
-    drawable: Drawable,
-    insetFraction: Float
-) : InsetDrawable(drawable, insetFraction)
 
 object EmojiBitmapRenderer {
 
@@ -31,30 +27,13 @@ object EmojiBitmapRenderer {
     private const val TARGET_INTRINSIC_DP = 32f
     private const val MIN_RENDER_PX = 160
     private const val MAX_RENDER_PX = 192
+    private const val INSET_MAX_RENDER_PX = 256
     private const val SCRATCH_PADDING_SCALE = 1.25f
     private const val SCRATCH_TEXT_SIZE_RATIO = 0.68f
     const val LOTTIE_EMOJI_INSET_FRACTION = EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION
 
     fun isIosEmojiDrawable(drawable: Drawable?): Boolean {
-        return drawable is IosEmojiBitmapDrawable || drawable is IosEmojiInsetDrawable
-    }
-
-    fun wrapWithInset(
-        drawable: Drawable,
-        insetFraction: Float = LOTTIE_EMOJI_INSET_FRACTION
-    ): Drawable {
-        if (drawable is IosEmojiInsetDrawable) return drawable
-        return IosEmojiInsetDrawable(drawable, insetFraction)
-    }
-
-    fun createInsetDrawable(
-        resources: Resources,
-        emojiText: String,
-        typeface: Typeface?,
-        insetFraction: Float = LOTTIE_EMOJI_INSET_FRACTION
-    ): Drawable? {
-        val base = createDrawable(resources, emojiText, typeface) ?: return null
-        return IosEmojiInsetDrawable(base, insetFraction)
+        return drawable is IosEmojiBitmapDrawable
     }
 
     @Volatile
@@ -67,9 +46,11 @@ object EmojiBitmapRenderer {
     fun createDrawable(
         resources: Resources,
         emojiText: String,
-        typeface: Typeface?
+        typeface: Typeface?,
+        insetFraction: Float = 0f
     ): IosEmojiBitmapDrawable? {
         if (emojiText.isEmpty()) return null
+        val clampedInset = insetFraction.coerceIn(0f, 0.45f)
         val resolvedTypeface = typeface ?: Typeface.DEFAULT
         val identity = System.identityHashCode(resolvedTypeface)
         if (activeTypefaceIdentity != identity) {
@@ -83,12 +64,17 @@ object EmojiBitmapRenderer {
 
         val metrics = resources.displayMetrics
         val intrinsicPx = max(1, (TARGET_INTRINSIC_DP * metrics.density).roundToInt())
-        val renderPx = intrinsicPx.coerceIn(MIN_RENDER_PX, MAX_RENDER_PX)
+        val renderPx = if (clampedInset > 0f) {
+            max(intrinsicPx, INSET_MAX_RENDER_PX).coerceAtMost(INSET_MAX_RENDER_PX)
+        } else {
+            intrinsicPx.coerceIn(MIN_RENDER_PX, MAX_RENDER_PX)
+        }
         val targetDensity = ((metrics.densityDpi.toLong() * renderPx) / intrinsicPx)
             .toInt()
             .coerceAtLeast(160)
 
-        val cacheKey = "$renderPx|$targetDensity|$emojiText"
+        val insetBucket = (clampedInset * 1000f).roundToInt()
+        val cacheKey = "$renderPx|$targetDensity|$insetBucket|$emojiText"
         val cached = bitmapCache.get(cacheKey)
         val bitmap = if (cached != null && !cached.isRecycled) {
             cached
@@ -97,20 +83,22 @@ object EmojiBitmapRenderer {
                 emojiText = emojiText,
                 outputSizePx = renderPx,
                 targetDensity = targetDensity,
-                typeface = resolvedTypeface
+                typeface = resolvedTypeface,
+                insetFraction = clampedInset
             ) ?: return null
             bitmapCache.put(cacheKey, rendered)
             rendered
         }
 
-        return IosEmojiBitmapDrawable(resources, bitmap)
+        return IosEmojiBitmapDrawable(resources, bitmap, emojiText, clampedInset)
     }
 
     private fun renderCroppedBitmap(
         emojiText: String,
         outputSizePx: Int,
         targetDensity: Int,
-        typeface: Typeface
+        typeface: Typeface,
+        insetFraction: Float
     ): Bitmap? {
         val scratchSize = (outputSizePx * SCRATCH_PADDING_SCALE).roundToInt()
         val scratch = runCatching {
@@ -143,7 +131,8 @@ object EmojiBitmapRenderer {
                 val targetRect = EmojiBitmapBounds.computeCenteredTargetRect(
                     source = contentBounds,
                     outputSize = outputSizePx,
-                    drawnTextSize = drawnTextSize
+                    drawnTextSize = drawnTextSize,
+                    fillRatio = EmojiBitmapBounds.computeInsetFillRatio(insetFraction)
                 )
                 val src = Rect(
                     contentBounds.left,
@@ -159,8 +148,9 @@ object EmojiBitmapRenderer {
                 )
                 Canvas(output).drawBitmap(scratch, src, dst, blitPaint)
             } else {
+                val pad = outputSizePx * insetFraction
                 val src = Rect(0, 0, scratchSize, scratchSize)
-                val dst = RectF(0f, 0f, outputSizePx.toFloat(), outputSizePx.toFloat())
+                val dst = RectF(pad, pad, outputSizePx - pad, outputSizePx - pad)
                 Canvas(output).drawBitmap(scratch, src, dst, blitPaint)
             }
             return output

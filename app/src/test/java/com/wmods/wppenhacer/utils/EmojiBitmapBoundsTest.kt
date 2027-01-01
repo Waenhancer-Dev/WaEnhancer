@@ -112,4 +112,23 @@ class EmojiBitmapBoundsTest {
             0.001f
         )
     }
+
+    @Test
+    fun scalesFillRatioProportionallyWhenBakingInsetIntoBitmap() {
+        assertEquals(
+            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO,
+            EmojiBitmapBounds.computeInsetFillRatio(0f),
+            0.0001f
+        )
+        assertEquals(
+            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO * 0.75f,
+            EmojiBitmapBounds.computeInsetFillRatio(EmojiBitmapBounds.SINGLE_EMOJI_BUBBLE_INSET_FRACTION),
+            0.0001f
+        )
+        assertEquals(
+            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO * 0.50f,
+            EmojiBitmapBounds.computeInsetFillRatio(EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION),
+            0.0001f
+        )
+    }
 }

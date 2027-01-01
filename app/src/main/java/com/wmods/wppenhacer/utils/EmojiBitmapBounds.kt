@@ -11,6 +11,14 @@ object EmojiBitmapBounds {
     const val SINGLE_EMOJI_BUBBLE_INSET_FRACTION = 0.125f
     const val SINGLE_EMOJI_BUBBLE_GLYPH_RATIO = 0.75f
 
+    fun computeInsetFillRatio(
+        insetFraction: Float,
+        baseFillRatio: Float = DEFAULT_CONTENT_FILL_RATIO
+    ): Float {
+        val clampedInset = insetFraction.coerceIn(0f, 0.45f)
+        return baseFillRatio * (1f - 2f * clampedInset)
+    }
+
     fun computeOversizedContainerInsetFraction(
         viewSizePx: Int,
         parentContentSizePx: Int,

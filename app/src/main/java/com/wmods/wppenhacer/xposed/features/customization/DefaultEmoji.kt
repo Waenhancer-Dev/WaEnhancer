@@ -178,14 +178,9 @@ class DefaultEmoji(
                     val imageView = args.firstOrNull { it is ImageView } as? ImageView
                         ?: return@after
                     val existingDrawable = imageView.drawable
-                    if (existingDrawable is IosEmojiInsetDrawable) return@after
                     if (existingDrawable is IosEmojiBitmapDrawable) {
-                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
-                        if (insetFraction > 0f) {
-                            imageView.setImageDrawable(
-                                EmojiBitmapRenderer.wrapWithInset(existingDrawable, insetFraction)
-                            )
-                        }
+                        reRenderWithRequiredInset(imageView, existingDrawable, customTypeface)
+                            ?.let { imageView.setImageDrawable(it) }
                         return@after
                     }
 
@@ -212,13 +207,12 @@ class DefaultEmoji(
             }.hook {
                 before {
                     val drawable = args.getOrNull(0) as? Drawable ?: return@before
-                    if (drawable is IosEmojiInsetDrawable) return@before
-
                     val imageView = instanceOrNull as? ImageView ?: return@before
                     if (drawable is IosEmojiBitmapDrawable) {
-                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
-                        if (insetFraction > 0f) {
-                            args[0] = EmojiBitmapRenderer.wrapWithInset(drawable, insetFraction)
+                        val customTypeface = resolveActiveTypeface()
+                        if (customTypeface != null || emojiConfig.fallbackToSystemEmoji) {
+                            reRenderWithRequiredInset(imageView, drawable, customTypeface)
+                                ?.let { args[0] = it }
                         }
                         return@before
                     }
@@ -256,14 +250,9 @@ class DefaultEmoji(
                     val view = instanceOrNull as? View ?: return@after
                     val imageView = resolveTargetEmojiImageView(view) ?: return@after
                     val currentDrawable = imageView.drawable ?: return@after
-                    if (currentDrawable is IosEmojiInsetDrawable) return@after
                     if (currentDrawable is IosEmojiBitmapDrawable) {
-                        val insetFraction = resolveImageViewInsetFraction(imageView, null)
-                        if (insetFraction > 0f) {
-                            imageView.setImageDrawable(
-                                EmojiBitmapRenderer.wrapWithInset(currentDrawable, insetFraction)
-                            )
-                        }
+                        reRenderWithRequiredInset(imageView, currentDrawable, customTypeface)
+                            ?.let { imageView.setImageDrawable(it) }
                         return@after
                     }
 
@@ -292,22 +281,30 @@ class DefaultEmoji(
         originalDrawable: Drawable?,
         emojiText: String,
         customTypeface: Typeface?
-    ): Drawable? {
+    ): IosEmojiBitmapDrawable? {
         val insetFraction = resolveImageViewInsetFraction(imageView, originalDrawable)
-        return if (insetFraction > 0f) {
-            EmojiBitmapRenderer.createInsetDrawable(
-                resources = imageView.resources,
-                emojiText = emojiText,
-                typeface = customTypeface,
-                insetFraction = insetFraction
-            )
-        } else {
-            EmojiBitmapRenderer.createDrawable(
-                resources = imageView.resources,
-                emojiText = emojiText,
-                typeface = customTypeface
-            )
-        }
+        return EmojiBitmapRenderer.createDrawable(
+            resources = imageView.resources,
+            emojiText = emojiText,
+            typeface = customTypeface,
+            insetFraction = insetFraction
+        )
+    }
+
+    private fun reRenderWithRequiredInset(
+        imageView: ImageView,
+        existingDrawable: IosEmojiBitmapDrawable,
+        customTypeface: Typeface?
+    ): IosEmojiBitmapDrawable? {
+        if (existingDrawable.emojiText.isEmpty()) return null
+        val requiredInset = resolveImageViewInsetFraction(imageView, null)
+        if (requiredInset <= existingDrawable.insetFraction + 0.005f) return null
+        return EmojiBitmapRenderer.createDrawable(
+            resources = imageView.resources,
+            emojiText = existingDrawable.emojiText,
+            typeface = customTypeface,
+            insetFraction = requiredInset
+        )
     }
 
     private fun resolveImageViewInsetFraction(
