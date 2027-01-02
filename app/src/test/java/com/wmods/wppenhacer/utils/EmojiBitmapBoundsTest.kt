@@ -72,29 +72,28 @@ class EmojiBitmapBoundsTest {
 
     @Test
     fun computesDynamicAndFallbackOversizedContainerInsetFraction() {
-        // 1.5x oversized Lottie view over a single-emoji bubble keeps at least 0.25 inset per side
-        // so tightly cropped iOS glyphs match standard static single-emoji visual size.
+        // Typical ~1.6x Lottie view over a single-emoji bubble keeps at least 0.27 inset per side
+        // so tightly cropped iOS glyphs match standard static single-emoji WaImageView size.
         assertEquals(
-            0.25f,
+            0.27f,
             EmojiBitmapBounds.computeOversizedContainerInsetFraction(
-                viewSizePx = 152,
+                viewSizePx = 166,
                 parentContentSizePx = 102
             ),
             0.001f
         )
 
-        // 2x oversized Lottie view over a single-emoji bubble clamps inset at 0.28 per side
-        // so the rendered emoji stays around 44% of the oversized canvas (never too tiny).
+        // Extra-wide 2.5x Lottie canvas increases inset dynamically to 0.30 per side
         assertEquals(
-            0.28f,
+            0.30f,
             EmojiBitmapBounds.computeOversizedContainerInsetFraction(
-                viewSizePx = 240,
-                parentContentSizePx = 120
+                viewSizePx = 250,
+                parentContentSizePx = 100
             ),
             0.001f
         )
 
-        // Unknown / non-oversized parent falls back to default 0.25f
+        // Unknown / non-oversized parent falls back to default 0.27f
         assertEquals(
             EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION,
             EmojiBitmapBounds.computeOversizedContainerInsetFraction(
@@ -121,12 +120,7 @@ class EmojiBitmapBoundsTest {
             0.0001f
         )
         assertEquals(
-            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO * 0.75f,
-            EmojiBitmapBounds.computeInsetFillRatio(EmojiBitmapBounds.SINGLE_EMOJI_BUBBLE_INSET_FRACTION),
-            0.0001f
-        )
-        assertEquals(
-            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO * 0.50f,
+            EmojiBitmapBounds.DEFAULT_CONTENT_FILL_RATIO * 0.46f,
             EmojiBitmapBounds.computeInsetFillRatio(EmojiBitmapBounds.DEFAULT_LOTTIE_INSET_FRACTION),
             0.0001f
         )

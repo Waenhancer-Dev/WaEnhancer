@@ -11,8 +11,6 @@ import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
-import android.view.ViewStub
-import android.widget.FrameLayout
 import android.widget.ImageView
 import com.highcapable.kavaref.KavaRef.Companion.resolve
 import com.highcapable.yukihookapi.extension.kavaref.hook
@@ -311,36 +309,11 @@ class DefaultEmoji(
         imageView: ImageView,
         originalDrawable: Drawable?
     ): Float {
-        if (isLottieEmojiTarget(imageView, originalDrawable)) {
-            return resolveLottieInsetFraction(imageView)
+        return if (isLottieEmojiTarget(imageView, originalDrawable)) {
+            resolveLottieInsetFraction(imageView)
+        } else {
+            0f
         }
-        if (isSingleEmojiBubbleImageView(imageView)) {
-            return EmojiBitmapBounds.SINGLE_EMOJI_BUBBLE_INSET_FRACTION
-        }
-        return 0f
-    }
-
-    private fun isSingleEmojiBubbleImageView(imageView: ImageView): Boolean {
-        val className = imageView.javaClass.name
-        if (className.contains("EmojiImageView", ignoreCase = true)) return false
-
-        val parentFrame = imageView.parent as? FrameLayout ?: return false
-        if (parentFrame.clipChildren) return false
-
-        for (i in 0 until parentFrame.childCount) {
-            val sibling = parentFrame.getChildAt(i)
-            if (sibling === imageView) continue
-            if (sibling is ViewStub || hasLottieClassInHierarchy(sibling.javaClass)) {
-                return true
-            }
-        }
-
-        if (isInsideEmojiOrReactionContext(imageView)) return false
-        val width = imageView.layoutParams?.width?.takeIf { it > 0 } ?: imageView.width
-        val height = imageView.layoutParams?.height?.takeIf { it > 0 } ?: imageView.height
-        val density = imageView.resources.displayMetrics.density
-        val minBubblePx = (44f * density).roundToInt()
-        return width >= minBubblePx && height >= minBubblePx && kotlin.math.abs(width - height) <= 4
     }
 
     private fun isLottieEmojiTarget(

@@ -7,9 +7,7 @@ object EmojiBitmapBounds {
     const val DEFAULT_ALPHA_THRESHOLD = 8
     const val DEFAULT_CONTENT_FILL_RATIO = 0.965f
     const val MIN_REFERENCE_BOX_RATIO = 0.72f
-    const val DEFAULT_LOTTIE_INSET_FRACTION = 0.25f
-    const val SINGLE_EMOJI_BUBBLE_INSET_FRACTION = 0.125f
-    const val SINGLE_EMOJI_BUBBLE_GLYPH_RATIO = 0.75f
+    const val DEFAULT_LOTTIE_INSET_FRACTION = 0.27f
 
     fun computeInsetFillRatio(
         insetFraction: Float,
@@ -27,9 +25,9 @@ object EmojiBitmapBounds {
         if (viewSizePx <= 0 || parentContentSizePx <= 0 || viewSizePx <= parentContentSizePx) {
             return defaultInsetFraction
         }
-        val expectedGlyphPx = parentContentSizePx.toFloat() * SINGLE_EMOJI_BUBBLE_GLYPH_RATIO
-        val targetRatio = (expectedGlyphPx / viewSizePx.toFloat()).coerceIn(0.44f, 0.50f)
-        return ((1f - targetRatio) / 2f).coerceIn(defaultInsetFraction, 0.28f)
+        val parentRatio = parentContentSizePx.toFloat() / viewSizePx.toFloat()
+        val dynamicInset = (1f - parentRatio) / 2f
+        return dynamicInset.coerceIn(defaultInsetFraction, 0.32f)
     }
 
     data class PixelBounds(
