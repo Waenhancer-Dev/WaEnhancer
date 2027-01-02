@@ -4,9 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.ColorFilter
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.hardware.SensorEventListener
 import android.net.Uri
@@ -4302,7 +4304,11 @@ object Unobfuscator {
     private fun findSpanMethods(classLoader: ClassLoader, name: String, paramCount: Int): Array<Method> {
         val visited = linkedSetOf<String>()
         val methods = linkedSetOf<Method>()
-        var frontier = listOf("android.text.style.ImageSpan", "android.text.style.ReplacementSpan")
+        var frontier = listOf(
+            "android.text.style.ImageSpan",
+            "android.text.style.DynamicDrawableSpan",
+            "android.text.style.ReplacementSpan"
+        )
         while (frontier.isNotEmpty()) {
             val next = mutableListOf<String>()
             for (parent in frontier) {
@@ -4330,6 +4336,164 @@ object Unobfuscator {
     fun loadEmojiSpanGetSizeMethods(classLoader: ClassLoader): Array<Method> {
         return UnobfuscatorCache.getInstance().getMethods(classLoader) {
             findSpanMethods(classLoader, "getSize", 5)
+        }
+    }
+
+    fun loadEmojiLoaderDrawableMethods(classLoader: ClassLoader): Array<Method> {
+        return UnobfuscatorCache.getInstance().getMethods(classLoader) {
+            val candidateClasses = linkedSetOf<ClassData>()
+
+            // 1. Direct classes referencing emojis.oba or regular_emoji
+            bridge.findClass {
+                matcher {
+                    usingStrings(listOf("emojis.oba"), StringMatchType.Contains)
+                }
+            }.forEach { clazz ->
+                candidateClasses.add(clazz)
+                clazz.fields.forEach { field ->
+                    bridge.findClass {
+                        matcher { className(field.typeName) }
+                    }.forEach(candidateClasses::add)
+                }
+            }
+
+            bridge.findClass {
+                matcher {
+                    usingStrings("regular_emoji")
+                }
+            }.forEach(candidateClasses::add)
+
+            // 2. Classes holding a WhatsAppOpenboxArchive field (EmojiLoader in WA 2.24–2.26+)
+            bridge.findClass {
+                matcher {
+                    fields {
+                        add {
+                            type = "com.whatsapp.superpack.WhatsAppOpenboxArchive"
+                        }
+                    }
+                }
+            }.forEach(candidateClasses::add)
+
+            // 3. Classes referencing dark-mode symbol list on EmojiLoader
+            bridge.findClass {
+                matcher {
+                    usingStrings("➕", "➖", "➗")
+                }
+            }.forEach(candidateClasses::add)
+
+            // 4. Discover EmojiLoader directly from EmojiImageViewLoader / EmojiDrawableHandler fields
+            listOf(".EmojiImageViewLoader", ".EmojiDrawableHandler").forEach { suffix ->
+                bridge.findClass {
+                    matcher {
+                        className(suffix, StringMatchType.EndsWith)
+                    }
+                }.forEach { loaderHolder ->
+                    candidateClasses.add(loaderHolder)
+                    loaderHolder.fields.forEach { field ->
+                        val typeName = field.typeName
+                        if (!typeName.startsWith("android.") &&
+                            !typeName.startsWith("androidx.") &&
+                            !typeName.startsWith("java.") &&
+                            !typeName.startsWith("kotlin.") &&
+                            !typeName.startsWith("kotlinx.")
+                        ) {
+                            bridge.findClass {
+                                matcher { className(typeName) }
+                            }.forEach(candidateClasses::add)
+                        }
+                    }
+                }
+            }
+
+            // 5. Expand one hop to classes that hold any candidate archive helper in a field
+            val extraHolders = linkedSetOf<ClassData>()
+            for (candidate in candidateClasses) {
+                if (candidate.name.startsWith("android.") || candidate.name.startsWith("java.")) continue
+                bridge.findClass {
+                    matcher {
+                        fields {
+                            add {
+                                type = candidate.name
+                            }
+                        }
+                    }
+                }.forEach(extraHolders::add)
+            }
+            candidateClasses.addAll(extraHolders)
+
+            val methods = linkedSetOf<Method>()
+            val resourcesName = Resources::class.java.name
+            val contextName = Context::class.java.name
+            val bitmapDrawableName = BitmapDrawable::class.java.name
+            val drawableName = Drawable::class.java.name
+            val longName = Long::class.javaPrimitiveType!!.name
+            val intArrayNames = setOf("int[]", IntArray::class.java.name)
+
+            for (clazz in candidateClasses) {
+                clazz.methods.filter { methodData ->
+                    methodData.isMethod &&
+                        (methodData.returnTypeName == bitmapDrawableName ||
+                            methodData.returnTypeName == drawableName) &&
+                        methodData.paramTypes.size in 1..6 &&
+                        (methodData.paramTypes.any {
+                            it.name == resourcesName || it.name == contextName ||
+                                it.name == longName || it.name in intArrayNames
+                        })
+                }.forEach { methodData ->
+                    runCatching { methodData.getMethodInstance(classLoader) }
+                        .getOrNull()
+                        ?.let(methods::add)
+                }
+            }
+
+            methods.toTypedArray()
+        }
+    }
+
+    fun loadStatusQuickReactionMethods(classLoader: ClassLoader): Array<Method> {
+        return UnobfuscatorCache.getInstance().getMethods(classLoader) {
+            val methods = linkedSetOf<Method>()
+            val intArrayNames = setOf("int[]", IntArray::class.java.name)
+            val imageViewName = "android.widget.ImageView"
+
+            listOf(
+                "MessageReply",
+                "QuickReaction",
+                "StatusReply"
+            ).forEach { keyword ->
+                bridge.findClass {
+                    matcher {
+                        className(keyword, StringMatchType.Contains)
+                    }
+                }.forEach { clazz ->
+                    clazz.methods.filter { methodData ->
+                        methodData.isMethod &&
+                            methodData.paramTypes.size in 2..6 &&
+                            methodData.paramTypes.any { it.name in intArrayNames } &&
+                            methodData.paramTypes.any {
+                                it.name == imageViewName || it.name.endsWith("ImageView")
+                            }
+                    }.forEach { methodData ->
+                        runCatching { methodData.getMethodInstance(classLoader) }
+                            .getOrNull()
+                            ?.let(methods::add)
+                    }
+                }
+            }
+
+            methods.toTypedArray()
+        }
+    }
+
+    fun loadEmojiImageViewClasses(classLoader: ClassLoader): Array<Class<*>> {
+        return UnobfuscatorCache.getInstance().getClasses(classLoader) {
+            bridge.findClass {
+                matcher {
+                    className(".EmojiImageView", StringMatchType.EndsWith)
+                }
+            }.mapNotNull { convertRealClass(it, classLoader) }
+                .filter { View::class.java.isAssignableFrom(it) }
+                .toTypedArray()
         }
     }
 

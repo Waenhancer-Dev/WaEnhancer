@@ -481,6 +481,11 @@ object FeatureCatalog {
             general, "conversation", "call", "type", "selection", "phone"
         )
         add(
+            catalog, context, "emoji_font_mode", R.string.emoji_font,
+            R.string.emoji_font_sum, SearchableFeature.Category.GENERAL_CONVERSATION,
+            general, "conversation", "emoji", "iphone", "ios", "apple", "font", "ttf", "custom"
+        )
+        add(
             catalog, context, "disable_defemojis", R.string.disable_default_emojis,
             R.string.disable_default_emojis_sum, SearchableFeature.Category.GENERAL_CONVERSATION,
             general, "conversation", "emoji", "default", "disable"

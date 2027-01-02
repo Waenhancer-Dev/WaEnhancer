@@ -19,6 +19,17 @@ object HookBinder : WaeIIFace.Stub() {
         return try {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
         } catch (_: FileNotFoundException) {
+            openReadOnlyFallback(file, create)
+        } catch (_: SecurityException) {
+            openReadOnlyFallback(file, create)
+        }
+    }
+
+    private fun openReadOnlyFallback(file: File, create: Boolean): ParcelFileDescriptor? {
+        if (create || !file.isFile) return null
+        return try {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (_: Exception) {
             null
         }
     }
